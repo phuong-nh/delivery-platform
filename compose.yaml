@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:18.7-alpine3.25
+    container_name: postgres
+    ports:
+      - "127.0.0.1:${POSTGRESQL_PORT}:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,Z
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
