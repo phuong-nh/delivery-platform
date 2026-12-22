@@ -1,4 +1,4 @@
-CREATE ROLE orders LOGIN PASSWORD 'orders';
+CREATE ROLE orders LOGIN REPLICATION PASSWORD 'orders';
 CREATE DATABASE orders OWNER orders;
 
 CREATE ROLE payments LOGIN PASSWORD 'payments';

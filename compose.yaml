@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:18.7-alpine3.25
     container_name: postgres
+    command: ["postgres", "-c", "wal_level=logical"]
     ports:
       - "127.0.0.1:${POSTGRESQL_PORT}:5432"
     environment:
@@ -11,6 +12,40 @@ services:
       - postgres_data:/var/lib/postgresql
       - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,Z
     restart: unless-stopped
+  redpanda:
+    image: docker.io/redpandadata/redpanda:v26.1.22
+    container_name: redpanda
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "127.0.0.1:19092:19092"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    restart: unless-stopped
+
+  connect:
+    image: quay.io/debezium/connect:3.7.1.Final
+    container_name: connect
+    depends_on:
+      - postgres
+      - redpanda
+    environment:
+      BOOTSTRAP_SERVERS: redpanda:9092
+      GROUP_ID: connect
+      CONFIG_STORAGE_TOPIC: connect.configs
+      OFFSET_STORAGE_TOPIC: connect.offsets
+      STATUS_STORAGE_TOPIC: connect.status
+      HEAP_OPTS: "-Xms256m -Xmx512m"
+    ports:
+      - "127.0.0.1:8083:8083"
+    restart: unless-stopped
 
 volumes:
   postgres_data:
+  redpanda_data:
