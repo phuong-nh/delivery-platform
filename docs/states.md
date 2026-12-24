@@ -1,3 +1,5 @@
+# States
+
 ```mermaid
 stateDiagram-v2
     [*] --> Requested: checkout submitted

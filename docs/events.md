@@ -5,7 +5,7 @@ Draft contracts, to be turned into Protobuf.
 ## Envelope (every message)
 
 | Field | Where | Notes |
-|---|---|---|
+| --- | --- | --- |
 | `event_id` | `id` header | UUIDv7, the outbox row's ID, used to skip duplicates |
 | `event_type` | `eventType` header | name from the tables below |
 | `order_id` | payload | also the message key on every topic |
@@ -22,7 +22,7 @@ Draft contracts, to be turned into Protobuf.
 ## Commands (sent by Orders)
 
 | Command | Topic | Fields |
-|---|---|---|
+| --- | --- | --- |
 | `AuthorizePayment` | `payments.commands.v1` | `amount_cents` (order value + tip), `currency` |
 | `RefundPayment` | `payments.commands.v1` | `payment_id`, `amount_cents` |
 | `AssignCourier` | `dispatch.commands.v1` | `fleet`, `pickup_zone_id`, `dropoff_zone_id`, `courier_pay_cents` |
@@ -31,7 +31,7 @@ Draft contracts, to be turned into Protobuf.
 ## Replies
 
 | Event | Topic | Fields |
-|---|---|---|
+| --- | --- | --- |
 | `PaymentAuthorized` | `payments.events.v1` | `payment_id`, `amount_cents` |
 | `PaymentFailed` | `payments.events.v1` | `payment_id`, `amount_cents`, `failure_reason` |
 | `PaymentRefunded` | `payments.events.v1` | `payment_id`, `amount_cents` |
@@ -44,7 +44,7 @@ Draft contracts, to be turned into Protobuf.
 ## Order events (published by Orders)
 
 | Event | Topic | Fields |
-|---|---|---|
+| --- | --- | --- |
 | `OrderPlaced` | `orders.events.v1` | `source_trip_id`, `fleet`, `pickup_zone_id`, `dropoff_zone_id`, `placed_at`, `requested_at`, `time_adjusted`, `order_value_cents`, `tip_cents`, `currency` |
 | `OrderConfirmed` | `orders.events.v1` | `courier_id` |
 | `OrderDelivered` | `orders.events.v1` | `delivered_at` |

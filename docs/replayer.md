@@ -3,6 +3,7 @@
 About 1.3% of trips in January and February 2026 (548,379 rows) have `pickup_datetime` earlier than `request_datetime`. 71% of those have a request time exactly on a 5-minute mark, compared with under 1% of other rows, so they are probably scheduled rides.
 
 Transform into valid data:
+
 - `placed_at` = `pickup_datetime` minus the median wait of normal rows. For all other trips, `placed_at` = `request_datetime`.
 - The replayer sorts and sends by `placed_at`.
 - The event keeps the original `request_datetime` and a `time_adjusted` flag.

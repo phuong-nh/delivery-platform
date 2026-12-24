@@ -59,7 +59,9 @@ def add_to_outbox(conn: Connection, message: Message) -> None:
 
 
 @app.post("/v1/orders", status_code=202)
-def create_order(order: OrderRequest, idempotency_key: str = Header(min_length=1)) -> OrderAccepted:
+def create_order(
+    order: OrderRequest, idempotency_key: str = Header(min_length=1)
+) -> OrderAccepted:
     with pool.connection() as conn, conn.transaction():
         row = conn.execute(
             """
