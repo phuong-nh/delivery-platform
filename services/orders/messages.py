@@ -1,0 +1,55 @@
+"""Messages Orders sends through its outbox. The contracts are in docs/events.md.
+
+The class name is the event type. The event ID is the outbox row's ID, and
+Debezium puts both in the Kafka headers, so neither is in the payload.
+"""
+
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, ClassVar, Literal
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    NaiveDatetime,
+    NonNegativeInt,
+    PositiveInt,
+)
+
+NonEmptyStr = Annotated[str, Field(min_length=1)]
+ZoneId = Annotated[int, Field(ge=1, le=265)]  # TLC taxi zones
+
+
+class Message(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: ClassVar[str]
+
+    order_id: uuid.UUID
+    schema_version: PositiveInt = 1
+    occurred_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
+    producer: Literal["orders"] = "orders"
+
+
+class OrderPlaced(Message):
+    topic = "orders.events"
+
+    source_trip_id: NonEmptyStr
+    fleet: NonEmptyStr
+    pickup_zone_id: ZoneId
+    dropoff_zone_id: ZoneId
+    placed_at: NaiveDatetime  # NY local
+    requested_at: NaiveDatetime  # NY local
+    time_adjusted: bool
+    order_value_cents: PositiveInt
+    tip_cents: NonNegativeInt
+    currency: Literal["USD"] = "USD"
+
+
+class AuthorizePayment(Message):
+    topic = "payments.commands"
+
+    amount_cents: PositiveInt  # order value + tip
+    currency: Literal["USD"] = "USD"

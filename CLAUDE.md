@@ -8,8 +8,8 @@ Most of `docs/` describes the target design. What exists in code:
 
 | Part | State |
 |---|---|
-| Orders (`services/orders`, Python/FastAPI) | `POST /v1/orders` only: stores the order and an `OrderPlaced` outbox row |
-| Orders outbox to Kafka | Works through Debezium, topic `orders.events.v1` |
+| Orders (`services/orders`, Python/FastAPI) | `POST /v1/orders` only: stores the order plus `OrderPlaced` and `AuthorizePayment` outbox rows |
+| Orders outbox to Kafka | Works through Debezium, topics `orders.events.v1` and `payments.commands.v1` |
 | Payments, Dispatch (Python), Notifications (Go) | `schema.sql` only |
 | api-gateway (Go), replayer, Redis/Valkey, saga logic, Kafka consumers, Protobuf, Terraform/Kubernetes | Not started |
 
@@ -21,6 +21,7 @@ There are no tests, linter or CI yet.
 - `deploy/postgres/init.sql`: one database and one login role per service.
 - `deploy/debezium/orders-outbox.json`: connector config for the Orders outbox.
 - `services/<name>/schema.sql`: tables for that service's database.
+- `services/orders/messages.py`: Pydantic models for every message Orders sends. Add new ones here and write them with `add_to_outbox` in `main.py`.
 - `docs/`: design docs. `services.md` (service map), `saga.md` (sequence), `states.md` (order states), `events.md` (message contracts), `replayer.md` (trip-to-order mapping), `adr.md` (decisions).
 - `raw_data/2026/fhvhv_tripdata_2026-MM.parquet`: Jan to Oct 2026, about 4.8 GB, gitignored. The data dictionary PDF is in `raw_data/`.
 
@@ -97,8 +98,6 @@ Orders is the saga orchestrator. It sends commands to Payments and Dispatch on `
 
 ## Where the code differs from the docs
 
-- **Message envelope:** `events.md` puts `schema_version`, `occurred_at` and `producer` on every message. `OrderPlaced` has none of them yet, and its event ID and type are only in the Kafka headers.
-- **`OrderPlaced` fields:** the payload includes `courier_pay_cents`, which `events.md` does not list.
 - **Order creation:** the design has the gateway calling Orders over gRPC, with idempotency keys in Redis. Today Orders takes REST directly and keeps the keys in Postgres.
 - **Other outboxes:** Payments and Dispatch have outbox tables but no connector, and their roles in `init.sql` lack the `REPLICATION` that `orders` has.
 - **`README.md`** still says "Nothing works yet".

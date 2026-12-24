@@ -4,14 +4,14 @@ Draft contracts, to be turned into Protobuf.
 
 ## Envelope (every message)
 
-| Field | Notes |
-|---|---|
-| `event_id` | UUIDv7, used to skip duplicates |
-| `event_type` | name from the tables below |
-| `schema_version` | starts at 1 |
-| `occurred_at` | when our system emitted it, UTC |
-| `order_id` | also the message key on every topic |
-| `producer` | service name |
+| Field | Where | Notes |
+|---|---|---|
+| `event_id` | `id` header | UUIDv7, the outbox row's ID, used to skip duplicates |
+| `event_type` | `eventType` header | name from the tables below |
+| `order_id` | payload | also the message key on every topic |
+| `schema_version` | payload | starts at 1 |
+| `occurred_at` | payload | when our system emitted it, UTC |
+| `producer` | payload | service name |
 
 `traceparent` goes in the Kafka headers. Money is integer cents.
 
@@ -23,7 +23,7 @@ Draft contracts, to be turned into Protobuf.
 
 | Command | Topic | Fields |
 |---|---|---|
-| `AuthorizePayment` | `payments.commands.v1` | `amount_cents` (order value + tip) |
+| `AuthorizePayment` | `payments.commands.v1` | `amount_cents` (order value + tip), `currency` |
 | `RefundPayment` | `payments.commands.v1` | `payment_id`, `amount_cents` |
 | `AssignCourier` | `dispatch.commands.v1` | `fleet`, `pickup_zone_id`, `dropoff_zone_id`, `courier_pay_cents` |
 | `CancelAssignment` | `dispatch.commands.v1` | `courier_id`, `reason` |
