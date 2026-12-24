@@ -1,0 +1,37 @@
+# Debezium on this machine, Kafka and Postgres on Aiven. See docs/aiven.md.
+services:
+  connect:
+    image: quay.io/debezium/connect:3.7.1.Final
+    container_name: connect-aiven
+    environment:
+      BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS}
+      GROUP_ID: connect
+      CONFIG_STORAGE_TOPIC: connect.configs
+      OFFSET_STORAGE_TOPIC: connect.offsets
+      STATUS_STORAGE_TOPIC: connect.status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "-1"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "-1"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "-1"
+
+      CONNECT_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_SASL_JAAS_CONFIG: &jaas org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_SASL_USERNAME}" password="${KAFKA_SASL_PASSWORD}";
+      CONNECT_SSL_TRUSTSTORE_TYPE: PEM
+      CONNECT_SSL_TRUSTSTORE_LOCATION: /kafka/ca.pem
+      CONNECT_PRODUCER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_PRODUCER_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_PRODUCER_SASL_JAAS_CONFIG: *jaas
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_TYPE: PEM
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_LOCATION: /kafka/ca.pem
+
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      PG_HOST: ${PG_HOST}
+      PG_PORT: ${PG_PORT}
+      PG_USER: ${PG_USER}
+      PG_PASSWORD: ${PG_PASSWORD}
+      PG_SSLMODE: require
+    volumes:
+      - ./ca.pem:/kafka/ca.pem:ro,Z
+    ports:
+      - "127.0.0.1:8083:8083"

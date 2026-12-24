@@ -1,4 +1,4 @@
-"""Messages Orders sends through its outbox. The contracts are in docs/events.md.
+"""Messages Orders sends and receives. The contracts are in docs/events.md.
 
 The class name is the event type. The event ID is the outbox row's ID, and
 Debezium puts both in the Kafka headers, so neither is in the payload.
@@ -53,3 +53,79 @@ class AuthorizePayment(Message):
 
     amount_cents: PositiveInt  # order value + tip
     currency: Literal["USD"] = "USD"
+
+
+class RefundPayment(Message):
+    topic = "payments.commands"
+
+    payment_id: uuid.UUID
+    amount_cents: PositiveInt
+    currency: Literal["USD"] = "USD"
+
+
+class AssignCourier(Message):
+    topic = "dispatch.commands"
+
+    fleet: NonEmptyStr
+    pickup_zone_id: ZoneId
+    dropoff_zone_id: ZoneId
+    courier_pay_cents: NonNegativeInt
+
+
+class OrderConfirmed(Message):
+    topic = "orders.events"
+
+    courier_id: uuid.UUID
+
+
+class OrderDelivered(Message):
+    topic = "orders.events"
+
+    delivered_at: NaiveDatetime  # NY local
+
+
+class OrderCancelled(Message):
+    topic = "orders.events"
+
+    reason: str
+    refunded: bool
+
+
+class Reply(BaseModel):
+    """Base for messages Orders receives."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: uuid.UUID
+
+
+class PaymentAuthorized(Reply):
+    payment_id: uuid.UUID
+
+
+class PaymentFailed(Reply):
+    failure_reason: str
+
+
+class PaymentRefunded(Reply):
+    pass
+
+
+class CourierAssigned(Reply):
+    courier_id: uuid.UUID
+
+
+class NoCourierAvailable(Reply):
+    pass
+
+
+class PickedUp(Reply):
+    pass
+
+
+class Delivered(Reply):
+    delivered_at: NaiveDatetime
+
+
+class DeliveryFailed(Reply):
+    reason: str

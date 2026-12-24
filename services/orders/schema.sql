@@ -1,4 +1,4 @@
-DO $ $ BEGIN CREATE TYPE order_state AS ENUM (
+DO $$ BEGIN CREATE TYPE order_state AS ENUM (
     'requested',
     'rejected',
     'paid',
@@ -13,7 +13,7 @@ DO $ $ BEGIN CREATE TYPE order_state AS ENUM (
 EXCEPTION
 WHEN duplicate_object THEN NULL;
 
-END $ $;
+END $$;
 
 CREATE TABLE IF NOT EXISTS orders (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS orders (
     source_trip_id text NOT NULL,
     state order_state NOT NULL DEFAULT 'requested',
     state_reason text,
+    payment_id uuid,
     fleet text NOT NULL,
     pickup_zone_id integer NOT NULL,
     dropoff_zone_id integer NOT NULL,

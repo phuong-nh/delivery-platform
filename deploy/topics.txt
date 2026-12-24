@@ -1,0 +1,9 @@
+orders.events.v1
+payments.commands.v1
+payments.commands.v1.dlq
+payments.events.v1
+payments.events.v1.dlq
+dispatch.commands.v1
+dispatch.commands.v1.dlq
+dispatch.events.v1
+dispatch.events.v1.dlq

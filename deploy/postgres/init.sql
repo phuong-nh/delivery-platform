@@ -2,7 +2,7 @@ CREATE ROLE orders LOGIN REPLICATION PASSWORD 'orders';
 
 CREATE DATABASE orders OWNER orders;
 
-CREATE ROLE payments LOGIN PASSWORD 'payments';
+CREATE ROLE payments REPLICATION LOGIN PASSWORD 'payments';
 
 CREATE DATABASE payments OWNER payments;
 

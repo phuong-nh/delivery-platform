@@ -1,5 +1,8 @@
 raw_data/
 .env
+.env.aiven
+*.pem
+docs/private/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

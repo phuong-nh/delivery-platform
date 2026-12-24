@@ -1,20 +1,15 @@
-import os
 import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header
-from psycopg import Connection
-from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, NaiveDatetime, NonNegativeInt, PositiveInt
 
-from messages import AuthorizePayment, Message, NonEmptyStr, OrderPlaced, ZoneId
+from config import get_database_url
+from messages import AuthorizePayment, NonEmptyStr, OrderPlaced, ZoneId
+from outbox import add_to_outbox
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL", "postgresql://orders:orders@localhost:5433/orders"
-)
-
-pool = ConnectionPool(DATABASE_URL, open=False)
+pool = ConnectionPool(get_database_url(), min_size=1, max_size=4, open=False)
 
 
 @asynccontextmanager
@@ -44,20 +39,6 @@ class OrderAccepted(BaseModel):
     order_id: uuid.UUID
 
 
-def add_to_outbox(conn: Connection, message: Message) -> None:
-    """Add a message to the outbox. Call inside transaction."""
-    conn.execute(
-        "INSERT INTO outbox (aggregatetype, aggregateid, type, payload)"
-        " VALUES (%s, %s, %s, %s)",
-        (
-            message.topic,
-            message.order_id,
-            type(message).__name__,
-            Jsonb(message.model_dump(mode="json")),
-        ),
-    )
-
-
 @app.post("/v1/orders", status_code=202)
 def create_order(
     order: OrderRequest, idempotency_key: str = Header(min_length=1)
@@ -81,6 +62,8 @@ def create_order(
             row = conn.execute(
                 "SELECT id FROM orders WHERE idempotency_key = %s", (idempotency_key,)
             ).fetchone()
+            if row is None:
+                raise RuntimeError("Failed to insert or retrieve order")
             return OrderAccepted(order_id=row[0])
 
         order_id = row[0]
