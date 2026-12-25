@@ -6,6 +6,8 @@ Backend for a food delivery app, something like Wolt. I don't have real food ord
 
 Working: Orders, Payments, Dispatch and the order saga (Orders is the orchestrator, driven by a transition table). Each of the three has its own outbox relayed to Kafka by Debezium, skips duplicate events with `processed_events`, and sends bad messages to a dead-letter topic.
 
+There is also a replayer that sends one day of trips as orders, at any speed-up.
+
 Not built: Notifications (schema only), the api-gateway and Terraform/Kubernetes. There are no tests yet. Protobuf is the chosen schema format, but messages are still JSON.
 
 How to run it is in [CLAUDE.md](CLAUDE.md#running-it).

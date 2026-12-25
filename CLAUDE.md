@@ -16,7 +16,8 @@ Most of `docs/` describes the target design. What exists in code:
 | Duplicates | `processed_events` in all three consumers |
 | Dead letters | `<topic>.dlq` for the command and reply topics. Only bad messages (`ValueError`, `KeyError`) go there; other errors stop the consumer |
 | Notifications (Go) | `schema.sql` only |
-| api-gateway (Go), replayer, Redis/Valkey, Terraform/Kubernetes | Not started |
+| Replayer (`services/replayer`) | Built. Places orders only; it does not call pickups or deliveries |
+| api-gateway (Go), Redis/Valkey, Terraform/Kubernetes | Not started |
 | Protobuf | Kept as the schema format, not implemented yet: messages are JSON from Pydantic models |
 
 There are no tests, linter or CI yet.
@@ -63,6 +64,17 @@ services/payments/.venv/bin/python services/payments/main.py
 services/dispatch/.venv/bin/python services/dispatch/main.py
 services/dispatch/.venv/bin/uvicorn api:app --app-dir services/dispatch --port 8001
 ```
+
+Replay a day of trips (orders only):
+
+```bash
+python3 -m venv services/replayer/.venv
+services/replayer/.venv/bin/pip install -r services/replayer/requirements.txt
+services/replayer/.venv/bin/python services/replayer/replay.py \
+  --file raw_data/2026/fhvhv_tripdata_2026-01.parquet --date 2026-01-21 --speed 1
+```
+
+`--start-hour` and `--limit` cut the run down. The idempotency key is `<file name>:<row number>`, so replaying the same trips on the same database creates nothing; pass `--run-id` to make new orders.
 
 Try it end to end:
 
