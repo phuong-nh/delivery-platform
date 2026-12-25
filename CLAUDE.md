@@ -10,6 +10,7 @@ Most of `docs/` describes the target design. What exists in code:
 |---|---|
 | Orders API (`services/orders/main.py`, FastAPI) | `POST /v1/orders`: stores the order and writes `OrderPlaced` and `AuthorizePayment` to the outbox |
 | Saga (`services/orders/consumer.py`) | Built. Reads payment and dispatch replies and moves the order using the `TRANSITIONS` table |
+| Saga timeouts (`services/orders/timeouts.py`) | Built, a separate process. Values and reasons in `docs/saga.md` |
 | Payments (`services/payments`) | Built. Consumes `AuthorizePayment` and `RefundPayment`; the charge is mocked (about 5% fail) |
 | Dispatch (`services/dispatch`) | Built. Consumer assigns couriers; `api.py` takes pickups, deliveries and failures |
 | Outboxes | One Debezium connector each for orders, payments and dispatch (`deploy/debezium/`) |
@@ -60,6 +61,7 @@ services/orders/.venv/bin/pip install -r services/orders/requirements.txt
 # Each in its own terminal
 services/orders/.venv/bin/uvicorn main:app --app-dir services/orders --reload --port 8000
 services/orders/.venv/bin/python services/orders/consumer.py
+services/orders/.venv/bin/python services/orders/timeouts.py
 services/payments/.venv/bin/python services/payments/main.py
 services/dispatch/.venv/bin/python services/dispatch/main.py
 services/dispatch/.venv/bin/uvicorn api:app --app-dir services/dispatch --port 8001
@@ -128,4 +130,4 @@ Orders is the saga orchestrator. It sends commands to Payments and Dispatch on `
 - **Order creation:** the design has the gateway calling Orders over gRPC, with idempotency keys in Redis. Today Orders takes REST directly and keeps the keys in Postgres. Pickups and deliveries also go straight to Dispatch over REST.
 - **Messages:** JSON, not Protobuf yet.
 - **Delivery failure:** `states.md` has `FailedDelivery` between `PickedUp` and `Refunding`; the saga goes straight to `refunding`.
-- **`CancelAssignment`** is in `events.md` but nothing sends it yet.
+- **Pickup timeout:** the replayer does not call pickups yet, so replayed orders stay `assigned` until it refunds them.

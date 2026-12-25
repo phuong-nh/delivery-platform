@@ -48,3 +48,28 @@ sequenceDiagram
         end
     end
 ```
+
+## Timeouts
+
+`services/orders/timeouts.py` checks every 5 seconds for orders that have been in a state too long. The times are wall-clock, so they do not scale with the replay speed.
+
+| Stuck in | Waiting on | Default | Variable | What happens |
+| --- | --- | --- | --- | --- |
+| `requested` | Payments | 120 s | `PAYMENT_TIMEOUT` | `rejected`, `OrderCancelled` |
+| `paid` | Dispatch | 120 s | `DISPATCH_TIMEOUT` | `refunding`, `CancelAssignment` and `RefundPayment` |
+| `assigned` | pickup | 30 min | `PICKUP_TIMEOUT` | `refunding`, `CancelAssignment` and `RefundPayment` |
+| `refunding` | Payments | 5 min | `REFUND_RESEND` | stays, `RefundPayment` is sent again |
+| `picked_up` | delivery | none | | the courier has the food, so there is no safe automatic action |
+
+- 120 s: a healthy reply takes a second or two (the mock charge is 0.1 to 1 s, plus the outbox relay). This leaves room for a service to restart without cancelling good orders.
+- 30 min: a pickup depends on a courier travelling, so it takes minutes.
+- 5 min: an order is not called refunded without a reply. Payments ignores a second refund of the same payment, so asking again is safe. It also sends nothing back for it, so if `PaymentRefunded` itself is lost, the order stays `refunding` and needs a person.
+
+A timeout does not mean the other service did nothing:
+
+- **Late payment:** `PaymentAuthorized` for a `rejected` order moves it to `refunding` and refunds it. `OrderCancelled` is sent a second time once refunded, with `refunded` true.
+- **Late courier:** `CancelAssignment` has the same key as `AssignCourier`, so Dispatch reads it afterwards and frees the courier. Orders skips the late reply.
+- **Late pickup:** if the order was picked up before the cancel arrived, the assignment is kept. The order is refunded even though it may still be delivered.
+
+A backlog looks the same as an outage. When orders arrive faster than a consumer handles them, they time out while still in the queue.
+

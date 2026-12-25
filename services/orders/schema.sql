@@ -52,3 +52,8 @@ CREATE TABLE IF NOT EXISTS processed_events (
     event_id uuid PRIMARY KEY,
     processed_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- For timeouts.py
+CREATE INDEX IF NOT EXISTS orders_waiting ON orders (state, updated_at)
+WHERE
+    state IN ('requested', 'paid', 'assigned', 'refunding');

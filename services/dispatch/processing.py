@@ -2,7 +2,12 @@ import uuid
 
 from psycopg import Connection
 
-from messages import AssignCourier, CourierAssigned, NoCourierAvailable
+from messages import (
+    AssignCourier,
+    CancelAssignment,
+    CourierAssigned,
+    NoCourierAvailable,
+)
 from outbox import add_to_outbox
 
 
@@ -50,16 +55,39 @@ def assign_courier(conn: Connection, command: AssignCourier) -> None:
     )
 
 
+def cancel_assignment(conn: Connection, command: CancelAssignment) -> None:
+    """Free the courier, unless the order is already picked up."""
+    row = conn.execute(
+        """
+        UPDATE assignments SET status = 'cancelled', updated_at = now()
+        WHERE order_id = %s AND status = 'assigned'
+        RETURNING courier_id
+        """,
+        (command.order_id,),
+    ).fetchone()
+    if row is None:
+        print(f"Order {command.order_id} has no assignment to cancel. Skipping.")
+        return
+    conn.execute("UPDATE couriers SET status = 'available' WHERE id = %s", (row[0],))
+
+
+HANDLERS = {
+    "AssignCourier": (AssignCourier, assign_courier),
+    "CancelAssignment": (CancelAssignment, cancel_assignment),
+}
+
+
 def msg_process(pool, msg) -> None:
     headers = dict(msg.headers() or [])
     event_id = uuid.UUID(headers["id"].decode())
     event_type = headers["eventType"].decode()
 
-    if event_type != "AssignCourier":
+    if event_type not in HANDLERS:
         print(f"Unknown event type {event_type}. Skipping.")
         return
 
-    command = AssignCourier.model_validate_json(msg.value())
+    model, handler = HANDLERS[event_type]
+    command = model.model_validate_json(msg.value())
 
     with pool.connection() as conn, conn.transaction():
         row = conn.execute(
@@ -76,4 +104,4 @@ def msg_process(pool, msg) -> None:
             return
 
         print(f"{event_type} for order {command.order_id}")
-        assign_courier(conn, command)
+        handler(conn, command)
