@@ -17,7 +17,7 @@ Most of `docs/` describes the target design. What exists in code:
 | Duplicates | `processed_events` in all three consumers |
 | Dead letters | `<topic>.dlq` for the command and reply topics. Only bad messages (`ValueError`, `KeyError`) go there; other errors stop the consumer |
 | Notifications (Go) | `schema.sql` only |
-| Replayer (`services/replayer`) | Built. Places orders only; it does not call pickups or deliveries |
+| Replayer (`services/replayer`) | Built. Places orders, then acts as their courier: pickups, deliveries and injected delivery failures |
 | api-gateway (Go), Redis/Valkey, Terraform/Kubernetes | Not started |
 | Protobuf | Kept as the schema format, not implemented yet: messages are JSON from Pydantic models |
 
@@ -67,7 +67,7 @@ services/dispatch/.venv/bin/python services/dispatch/main.py
 services/dispatch/.venv/bin/uvicorn api:app --app-dir services/dispatch --port 8001
 ```
 
-Replay a day of trips (orders only):
+Replay a day of trips (needs the Orders API, Dispatch API and consumers running):
 
 ```bash
 python3 -m venv services/replayer/.venv
@@ -76,7 +76,13 @@ services/replayer/.venv/bin/python services/replayer/replay.py \
   --file raw_data/2026/fhvhv_tripdata_2026-01.parquet --date 2026-01-21 --speed 1
 ```
 
-`--start-hour` and `--limit` cut the run down. The idempotency key is `<file name>:<row number>`, so replaying the same trips on the same database creates nothing; pass `--run-id` to make new orders.
+`--start-hour` and `--limit` cut the run down. The idempotency key is `<file name>:<row number>`, so replaying the same trips on the same database creates nothing (the courier steps then report `never_assigned`); pass `--run-id` to make new orders.
+
+`--failure-rate` (default 0.01) is the share of deliveries reported as failed. The seed has 200 couriers, far fewer than a full day needs; add more with:
+
+```bash
+podman exec postgres psql -U dispatch -d dispatch -c "INSERT INTO couriers (fleet) SELECT fleet FROM unnest(ARRAY['A','B']) AS fleet, generate_series(1, 5000)"
+```
 
 Try it end to end:
 
@@ -130,4 +136,3 @@ Orders is the saga orchestrator. It sends commands to Payments and Dispatch on `
 - **Order creation:** the design has the gateway calling Orders over gRPC, with idempotency keys in Redis. Today Orders takes REST directly and keeps the keys in Postgres. Pickups and deliveries also go straight to Dispatch over REST.
 - **Messages:** JSON, not Protobuf yet.
 - **Delivery failure:** `states.md` has `FailedDelivery` between `PickedUp` and `Refunding`; the saga goes straight to `refunding`.
-- **Pickup timeout:** the replayer does not call pickups yet, so replayed orders stay `assigned` until it refunds them.

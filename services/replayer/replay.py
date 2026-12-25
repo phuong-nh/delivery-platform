@@ -1,7 +1,12 @@
-"""Replays one day of TLC HVFHV trips as orders. See docs/replayer.md."""
+"""Replays one day of TLC HVFHV trips. See docs/replayer.md.
+
+Places each trip as an order, then acts as its courier: picks it up and delivers
+it (or reports a failed delivery) through the Dispatch API.
+"""
 
 import argparse
 import asyncio
+import random
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -19,6 +24,7 @@ COLUMNS = [
     "hvfhs_license_num",
     "request_datetime",
     "pickup_datetime",
+    "dropoff_datetime",
     "PULocationID",
     "DOLocationID",
     "base_passenger_fare",
@@ -101,14 +107,22 @@ def build_orders(rows: list[dict], day: date, source: str) -> tuple[list[dict], 
                 "placed_at": placed_at,
                 "requested_at": requested_at,
                 "time_adjusted": adjusted,
+                # For the courier, not part of the order request
+                "pickup_at": row["pickup_datetime"],
+                "dropoff_at": max(row["dropoff_datetime"], row["pickup_datetime"]),
             }
         )
     orders.sort(key=lambda order: order["placed_at"])
     return orders, skipped
 
 
-async def send(client, url, order, key, counts) -> None:
-    body = order | {
+async def place_order(client, url, order, key, counts) -> str | None:
+    """Send the order. Returns its ID, or None if it could not be sent."""
+    body = {
+        field: value
+        for field, value in order.items()
+        if field not in ("pickup_at", "dropoff_at")
+    } | {
         "placed_at": order["placed_at"].isoformat(),
         "requested_at": order["requested_at"].isoformat(),
     }
@@ -122,7 +136,7 @@ async def send(client, url, order, key, counts) -> None:
         else:
             if response.status_code == 202:
                 counts["accepted"] += 1
-                return
+                return response.json()["order_id"]
             problem = f"HTTP {response.status_code}: {response.text[:200]}"
             if response.status_code < 500:  # a retry won't help
                 break
@@ -131,45 +145,176 @@ async def send(client, url, order, key, counts) -> None:
             await asyncio.sleep(2 ** (attempt - 1))
     counts["failed"] += 1
     print(f"Failed to send {key}: {problem}")
+    return None
 
 
-async def replay(orders, url, speed, run_id, concurrency) -> dict:
-    counts = {"accepted": 0, "failed": 0, "retries": 0}
-    slots = asyncio.Semaphore(concurrency)
+async def sleep_until(due: float) -> None:
+    await asyncio.sleep(max(0, due - time.monotonic()))
+
+
+async def report_step(client, slots, url, body, give_up_after) -> str:
+    """Post a courier step, retrying for give_up_after seconds.
+
+    Dispatch answers 409 while the order is not ready for the step: no courier
+    yet, or never. Returns "done", "not_ready" or "error".
+    """
+    give_up = time.monotonic() + give_up_after
+    delay, unsure = 1, False
+    while True:
+        try:
+            async with slots:
+                status = (await client.post(url, json=body)).status_code
+        except httpx.TransportError as error:
+            status, problem = None, repr(error)
+        else:
+            problem = f"HTTP {status}"
+
+        # A 409 after a lost response means the first try got through
+        if status == 202 or (status == 409 and unsure):
+            return "done"
+        if status is None or status >= 500:
+            unsure = True
+        elif status != 409:
+            break
+        if time.monotonic() >= give_up:
+            if status == 409:
+                return "not_ready"
+            break
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 15)
+    print(f"Courier step failed, {url}: {problem}")
+    return "error"
+
+
+async def courier(client, slots, order_id, order, key, schedule, counts) -> None:
+    """Pick up and deliver at the trip's times, on the replay clock."""
+    url = f"{schedule['dispatch_url']}/v1/orders/{order_id}"
+
+    await sleep_until(schedule["clock"](order["pickup_at"]))
+    result = await report_step(
+        client,
+        slots,
+        f"{url}/pickups",
+        {"picked_up_at": order["pickup_at"].isoformat()},
+        schedule["assign_wait"],
+    )
+    if result != "done":
+        counts["never_assigned" if result == "not_ready" else "courier_errors"] += 1
+        return
+    counts["picked_up"] += 1
+
+    # If the pickup was late, the drive still takes as long as it did
+    drive = (order["dropoff_at"] - order["pickup_at"]).total_seconds()
+    await sleep_until(
+        max(
+            schedule["clock"](order["dropoff_at"]),
+            time.monotonic() + drive / schedule["speed"],
+        )
+    )
+
+    dropoff = order["dropoff_at"].isoformat()
+    # Seeded by the key, so the same trips fail when a run is repeated
+    fails = random.Random(key).random() < schedule["failure_rate"]
+    if fails:
+        step, body = "failures", {"failed_at": dropoff, "reason": "Injected failure"}
+    else:
+        step, body = "deliveries", {"delivered_at": dropoff}
+    result = await report_step(
+        client, slots, f"{url}/{step}", body, schedule["assign_wait"]
+    )
+    if result != "done":
+        counts["courier_errors"] += 1
+        return
+    counts["delivery_failed" if fails else "delivered"] += 1
+
+
+async def replay(
+    orders, url, dispatch_url, speed, run_id, concurrency, failure_rate, assign_wait
+) -> dict:
+    counts = dict.fromkeys(
+        [
+            "accepted",
+            "failed",
+            "retries",
+            "picked_up",
+            "delivered",
+            "delivery_failed",
+            "never_assigned",
+            "courier_errors",
+        ],
+        0,
+    )
+    order_slots = asyncio.Semaphore(concurrency)
+    courier_slots = asyncio.Semaphore(concurrency)
     tasks = set()
     first = orders[0]["placed_at"]
-    start = last_report = time.monotonic()
+    start = time.monotonic()
 
-    def done(task):
-        tasks.discard(task)
-        slots.release()
+    def clock(trip_time: datetime) -> float:
+        """When a trip time happens on the replay clock."""
+        return start + (trip_time - first).total_seconds() / speed
 
-    async with httpx.AsyncClient(
-        timeout=10, limits=httpx.Limits(max_connections=concurrency)
-    ) as client:
-        for sent, order in enumerate(orders, start=1):
-            due = start + (order["placed_at"] - first).total_seconds() / speed
-            await asyncio.sleep(max(0, due - time.monotonic()))
-            await slots.acquire()  # waits here if the API can't keep up
+    schedule = {
+        "clock": clock,
+        "speed": speed,
+        "dispatch_url": dispatch_url.rstrip("/"),
+        "failure_rate": failure_rate,
+        "assign_wait": assign_wait,
+    }
+    sent, behind = 0, 0.0
+
+    async def progress():
+        while True:
+            await asyncio.sleep(5)
+            print(
+                f"{sent}/{len(orders)} sent ({behind:.1f}s behind schedule), "
+                f"{counts['picked_up']} picked up, {counts['delivered']} delivered, "
+                f"{counts['delivery_failed']} delivery failed, "
+                f"{counts['never_assigned']} never assigned"
+            )
+
+    def client():
+        return httpx.AsyncClient(
+            timeout=10, limits=httpx.Limits(max_connections=concurrency)
+        )
+
+    # Separate clients, so courier calls don't hold up new orders
+    async with client() as order_client, client() as courier_client:
+
+        async def run_trip(order, key):
+            try:
+                order_id = await place_order(order_client, url, order, key, counts)
+            finally:
+                order_slots.release()
+            if order_id is not None:
+                await courier(
+                    courier_client,
+                    courier_slots,
+                    order_id,
+                    order,
+                    key,
+                    schedule,
+                    counts,
+                )
+
+        reporter = asyncio.create_task(progress())
+        for order in orders:
+            due = clock(order["placed_at"])
+            await sleep_until(due)
+            await order_slots.acquire()  # waits here if the API can't keep up
+            behind = time.monotonic() - due
 
             key = (
                 f"{run_id}:{order['source_trip_id']}"
                 if run_id
                 else order["source_trip_id"]
             )
-            task = asyncio.create_task(send(client, url, order, key, counts))
+            task = asyncio.create_task(run_trip(order, key))
             tasks.add(task)
-            task.add_done_callback(done)
-
-            now = time.monotonic()
-            if now - last_report >= 5:
-                last_report = now
-                print(
-                    f"{sent}/{len(orders)} sent, {counts['failed']} failed, "
-                    f"trip time {order['placed_at']:%H:%M:%S}, "
-                    f"{now - due:.1f}s behind schedule"
-                )
+            task.add_done_callback(tasks.discard)
+            sent += 1
         await asyncio.gather(*tasks)
+        reporter.cancel()
 
     counts["seconds"] = round(time.monotonic() - start, 1)
     return counts
@@ -187,6 +332,16 @@ def main() -> None:
         "--speed", type=float, default=1.0, help="10 = ten times faster"
     )
     parser.add_argument("--url", default="http://localhost:8000/v1/orders")
+    parser.add_argument("--dispatch-url", default="http://localhost:8001")
+    parser.add_argument(
+        "--failure-rate", type=float, default=0.01, help="share of failed deliveries"
+    )
+    parser.add_argument(
+        "--assign-wait",
+        type=float,
+        default=300,
+        help="seconds to keep trying a pickup before giving up",
+    )
     parser.add_argument("--start-hour", type=int, default=0, choices=range(24))
     parser.add_argument("--limit", type=int, help="send at most this many orders")
     parser.add_argument("--run-id", help="prefix for idempotency keys, to replay again")
@@ -196,6 +351,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.speed <= 0 or args.concurrency < 1 or (args.limit or 1) < 1:
         parser.error("--speed, --concurrency and --limit must be positive")
+    if not 0 <= args.failure_rate <= 1:
+        parser.error("--failure-rate must be between 0 and 1")
 
     orders, skipped = build_orders(
         read_rows(args.file, args.date), args.date, args.file.stem
@@ -207,10 +364,19 @@ def main() -> None:
     span = (orders[-1]["placed_at"] - orders[0]["placed_at"]).total_seconds()
     print(
         f"{len(orders)} orders, {skipped} invalid rows skipped in the day, "
-        f"about {span / args.speed:.0f}s at {args.speed}x"
+        f"placed over about {span / args.speed:.0f}s at {args.speed}x"
     )
     counts = asyncio.run(
-        replay(orders, args.url, args.speed, args.run_id, args.concurrency)
+        replay(
+            orders,
+            args.url,
+            args.dispatch_url,
+            args.speed,
+            args.run_id,
+            args.concurrency,
+            args.failure_rate,
+            args.assign_wait,
+        )
     )
     print(counts)
 
