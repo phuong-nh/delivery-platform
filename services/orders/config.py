@@ -28,3 +28,13 @@ def get_database_url():
     return os.getenv(
         "ORDERS_DATABASE_URL", "postgresql://orders:orders@localhost:5433/orders"
     )
+
+
+def get_timeouts():
+    """Seconds an order may stay in a state. See docs/saga.md."""
+    return {
+        "requested": float(os.getenv("PAYMENT_TIMEOUT", "120")),
+        "paid": float(os.getenv("DISPATCH_TIMEOUT", "120")),
+        "assigned": float(os.getenv("PICKUP_TIMEOUT", "1800")),
+        "refunding": float(os.getenv("REFUND_RESEND", "300")),
+    }

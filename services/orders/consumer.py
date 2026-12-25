@@ -2,6 +2,7 @@
 
 import uuid
 
+from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -39,6 +40,11 @@ TRANSITIONS = {
     DeliveryFailed: ("picked_up", "refunding"),
     PaymentRefunded: ("refunding", "refunded"),
 }
+# The same, for a reply that arrives after timeouts.py gave up waiting. A payment
+# that went through after all has to be refunded.
+LATE_TRANSITIONS = {
+    PaymentAuthorized: ("rejected", "refunding"),
+}
 REPLIES = {reply.__name__: reply for reply in TRANSITIONS}
 
 
@@ -53,9 +59,19 @@ def get_reason(reply: Reply) -> str | None:
     return None
 
 
+def refund_for(order: dict) -> RefundPayment:
+    return RefundPayment(
+        order_id=order["id"],
+        payment_id=order["payment_id"],
+        amount_cents=order["order_value_cents"] + order["tip_cents"],
+    )
+
+
 def next_message(order: dict, reply: Reply) -> Message | None:
     order_id = order["id"]
     match reply:
+        case PaymentAuthorized() if order["state"] == "refunding":  # late
+            return refund_for(order)
         case PaymentAuthorized():
             return AssignCourier(
                 order_id=order_id,
@@ -65,11 +81,7 @@ def next_message(order: dict, reply: Reply) -> Message | None:
                 courier_pay_cents=order["courier_pay_cents"],
             )
         case NoCourierAvailable() | DeliveryFailed():
-            return RefundPayment(
-                order_id=order_id,
-                payment_id=order["payment_id"],
-                amount_cents=order["order_value_cents"] + order["tip_cents"],
-            )
+            return refund_for(order)
         case CourierAssigned():
             return OrderConfirmed(order_id=order_id, courier_id=reply.courier_id)
         case Delivered():
@@ -81,6 +93,34 @@ def next_message(order: dict, reply: Reply) -> Message | None:
                 refunded=isinstance(reply, PaymentRefunded),
             )
     return None
+
+
+def move_order(
+    conn: Connection, reply: Reply, old_state: str, new_state: str
+) -> dict | None:
+    """Move the order, if it is still in old_state. Returns the updated row."""
+    return (
+        conn.cursor(row_factory=dict_row)
+        .execute(
+            """
+            UPDATE orders
+            SET state = %s,
+                state_reason = coalesce(%s, state_reason),
+                payment_id = coalesce(%s, payment_id),
+                updated_at = now()
+            WHERE id = %s AND state = %s
+            RETURNING *
+            """,
+            (
+                new_state,
+                get_reason(reply),
+                getattr(reply, "payment_id", None),
+                reply.order_id,
+                old_state,
+            ),
+        )
+        .fetchone()
+    )
 
 
 def msg_process(pool, msg) -> None:
@@ -109,30 +149,13 @@ def msg_process(pool, msg) -> None:
             print(f"Event {event_id} has already been processed. Skipping.")
             return
 
-        order = (
-            conn.cursor(row_factory=dict_row)
-            .execute(
-                """
-                UPDATE orders
-                SET state = %s,
-                    state_reason = coalesce(%s, state_reason),
-                    payment_id = coalesce(%s, payment_id),
-                    updated_at = now()
-                WHERE id = %s AND state = %s
-                RETURNING *
-                """,
-                (
-                    new_state,
-                    get_reason(reply),
-                    getattr(reply, "payment_id", None),
-                    reply.order_id,
-                    old_state,
-                ),
-            )
-            .fetchone()
-        )
+        order = move_order(conn, reply, old_state, new_state)
+        if order is None and type(reply) in LATE_TRANSITIONS:
+            old_state, new_state = LATE_TRANSITIONS[type(reply)]
+            order = move_order(conn, reply, old_state, new_state)
         if order is None:
-            print(f"Order {reply.order_id} is not {old_state}. Skipping {event_type}.")
+            expected = TRANSITIONS[type(reply)][0]
+            print(f"Order {reply.order_id} is not {expected}. Skipping {event_type}.")
             return
 
         message = next_message(order, reply)
