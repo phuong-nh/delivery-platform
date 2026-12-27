@@ -8,10 +8,18 @@ Most of `docs/` describes the target design. What exists in code:
 
 | Part | State |
 |---|---|
-| Orders (`services/orders`, Python/FastAPI) | `POST /v1/orders` only: stores the order plus `OrderPlaced` and `AuthorizePayment` outbox rows |
-| Orders outbox to Kafka | Works through Debezium, topics `orders.events.v1` and `payments.commands.v1` |
-| Payments, Dispatch (Python), Notifications (Go) | `schema.sql` only |
-| api-gateway (Go), replayer, Redis/Valkey, saga logic, Kafka consumers, Protobuf, Terraform/Kubernetes | Not started |
+| Orders API (`services/orders/main.py`, FastAPI) | `POST /v1/orders`: stores the order and writes `OrderPlaced` and `AuthorizePayment` to the outbox |
+| Saga (`services/orders/consumer.py`) | Built. Reads payment and dispatch replies and moves the order using the `TRANSITIONS` table |
+| Saga timeouts (`services/orders/timeouts.py`) | Built, a separate process. Values and reasons in `docs/saga.md` |
+| Payments (`services/payments`) | Built. Consumes `AuthorizePayment` and `RefundPayment`; the charge is mocked (about 5% fail) |
+| Dispatch (`services/dispatch`) | Built. Consumer assigns couriers; `api.py` takes pickups, deliveries and failures |
+| Outboxes | One Debezium connector each for orders, payments and dispatch (`deploy/debezium/`) |
+| Duplicates | `processed_events` in all three consumers |
+| Dead letters | `<topic>.dlq` for the command and reply topics. Only bad messages (`ValueError`, `KeyError`) go there; other errors stop the consumer |
+| Notifications (Go) | `schema.sql` only |
+| Replayer (`services/replayer`) | Built. Places orders, then acts as their courier: pickups, deliveries and injected delivery failures |
+| api-gateway (Go), Redis/Valkey, Terraform/Kubernetes | Not started |
+| Protobuf | Kept as the schema format, not implemented yet: messages are JSON from Pydantic models |
 
 There are no tests, linter or CI yet.
 
@@ -19,9 +27,11 @@ There are no tests, linter or CI yet.
 
 - `compose.yaml`: Postgres 18, Redpanda (Kafka API) and Kafka Connect with Debezium. Services run on the host, not in Compose.
 - `deploy/postgres/init.sql`: one database and one login role per service.
-- `deploy/debezium/orders-outbox.json`: connector config for the Orders outbox.
+- `deploy/debezium/`: one outbox connector config per service, and `register.sh` to register them.
+- `deploy/topics.txt`, `deploy/aiven/`, `compose.aiven.yaml`: the same setup against Aiven Postgres and Kafka.
 - `services/<name>/schema.sql`: tables for that service's database.
-- `services/orders/messages.py`: Pydantic models for every message Orders sends. Add new ones here and write them with `add_to_outbox` in `main.py`.
+- `services/<name>/messages.py`: Pydantic models for the messages a service sends and receives. Write outgoing ones with `add_to_outbox`.
+- `services/<name>/config.py`, `consume.py`: Kafka and database settings, and the consume loop with its DLQ. Each service has its own copy.
 - `docs/`: design docs. `services.md` (service map), `saga.md` (sequence), `states.md` (order states), `events.md` (message contracts), `replayer.md` (trip-to-order mapping), `adr.md` (decisions).
 - `raw_data/2026/fhvhv_tripdata_2026-MM.parquet`: Jan to Oct 2026, about 4.8 GB, gitignored. The data dictionary PDF is in `raw_data/`.
 
@@ -35,18 +45,43 @@ This machine uses `podman` and `podman-compose`; there is no `docker`, `psql` or
 # Infrastructure
 podman-compose up -d
 
-# Orders schema: not applied automatically, and must exist before the connector is registered
-podman exec -i postgres psql -U orders -d orders < services/orders/schema.sql
+# Schemas are not applied automatically, and must exist before the connectors are registered
+for s in orders payments dispatch; do
+  podman exec -i postgres psql -U $s -d $s < services/$s/schema.sql
+done
+podman exec -i postgres psql -U dispatch -d dispatch < services/dispatch/seed.sql
 
-# Register or update the Debezium connector
-curl -X PUT localhost:8083/connectors/orders-outbox/config \
-  -H 'Content-Type: application/json' -d @deploy/debezium/orders-outbox.json
-curl localhost:8083/connectors/orders-outbox/status
+# Register or update the Debezium connectors
+deploy/debezium/register.sh
 
-# Orders service
+# One venv per service: orders, payments, dispatch
 python3 -m venv services/orders/.venv
 services/orders/.venv/bin/pip install -r services/orders/requirements.txt
+
+# Each in its own terminal
 services/orders/.venv/bin/uvicorn main:app --app-dir services/orders --reload --port 8000
+services/orders/.venv/bin/python services/orders/consumer.py
+services/orders/.venv/bin/python services/orders/timeouts.py
+services/payments/.venv/bin/python services/payments/main.py
+services/dispatch/.venv/bin/python services/dispatch/main.py
+services/dispatch/.venv/bin/uvicorn api:app --app-dir services/dispatch --port 8001
+```
+
+Replay a day of trips (needs the Orders API, Dispatch API and consumers running):
+
+```bash
+python3 -m venv services/replayer/.venv
+services/replayer/.venv/bin/pip install -r services/replayer/requirements.txt
+services/replayer/.venv/bin/python services/replayer/replay.py \
+  --file raw_data/2026/fhvhv_tripdata_2026-01.parquet --date 2026-01-21 --speed 1
+```
+
+`--start-hour` and `--limit` cut the run down. The idempotency key is `<file name>:<row number>`, so replaying the same trips on the same database creates nothing (the courier steps then report `never_assigned`); pass `--run-id` to make new orders.
+
+`--failure-rate` (default 0.01) is the share of deliveries reported as failed. The seed has 200 couriers, far fewer than a full day needs; add more with:
+
+```bash
+podman exec postgres psql -U dispatch -d dispatch -c "INSERT INTO couriers (fleet) SELECT fleet FROM unnest(ARRAY['A','B']) AS fleet, generate_series(1, 5000)"
 ```
 
 Try it end to end:
@@ -98,6 +133,6 @@ Orders is the saga orchestrator. It sends commands to Payments and Dispatch on `
 
 ## Where the code differs from the docs
 
-- **Order creation:** the design has the gateway calling Orders over gRPC, with idempotency keys in Redis. Today Orders takes REST directly and keeps the keys in Postgres.
-- **Other outboxes:** Payments and Dispatch have outbox tables but no connector, and their roles in `init.sql` lack the `REPLICATION` that `orders` has.
-- **`README.md`** still says "Nothing works yet".
+- **Order creation:** the design has the gateway calling Orders over gRPC, with idempotency keys in Redis. Today Orders takes REST directly and keeps the keys in Postgres. Pickups and deliveries also go straight to Dispatch over REST.
+- **Messages:** JSON, not Protobuf yet.
+- **Delivery failure:** `states.md` has `FailedDelivery` between `PickedUp` and `Refunding`; the saga goes straight to `refunding`.

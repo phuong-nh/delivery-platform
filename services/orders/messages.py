@@ -72,6 +72,12 @@ class AssignCourier(Message):
     courier_pay_cents: NonNegativeInt
 
 
+class CancelAssignment(Message):
+    topic = "dispatch.commands"
+
+    reason: str
+
+
 class OrderConfirmed(Message):
     topic = "orders.events"
 

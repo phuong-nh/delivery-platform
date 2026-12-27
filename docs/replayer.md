@@ -12,6 +12,14 @@ Transform into valid data:
 
 One busy day of January 2026, at 1x, 2x, 5x and 10x until the consumer lag keeps growing. A full week is too much for a small machine.
 
+## Courier
+
+`services/replayer/replay.py` also plays the courier, calling Dispatch directly until there is a gateway.
+
+- Pickup is at `pickup_datetime` and delivery at `dropoff_datetime`, on the same replay clock. A late pickup keeps the trip's driving time.
+- Dispatch answers 409 while an order has no courier. The replayer retries for `--assign-wait` seconds (default 300), then counts it as `never_assigned`.
+- `--failure-rate` of the deliveries (default 1%) are reported as failed, which refunds the order. The choice comes from the idempotency key, so a repeated run fails the same trips.
+
 ## Data transformation
 
 ```mermaid

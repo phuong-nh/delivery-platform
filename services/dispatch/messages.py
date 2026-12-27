@@ -24,6 +24,13 @@ class AssignCourier(BaseModel):
     courier_pay_cents: NonNegativeInt
 
 
+class CancelAssignment(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: uuid.UUID
+    reason: str
+
+
 class Message(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

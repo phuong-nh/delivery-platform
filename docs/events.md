@@ -26,7 +26,7 @@ Draft contracts, to be turned into Protobuf.
 | `AuthorizePayment` | `payments.commands.v1` | `amount_cents` (order value + tip), `currency` |
 | `RefundPayment` | `payments.commands.v1` | `payment_id`, `amount_cents` |
 | `AssignCourier` | `dispatch.commands.v1` | `fleet`, `pickup_zone_id`, `dropoff_zone_id`, `courier_pay_cents` |
-| `CancelAssignment` | `dispatch.commands.v1` | `courier_id`, `reason` |
+| `CancelAssignment` | `dispatch.commands.v1` | `reason` |
 
 ## Replies
 
