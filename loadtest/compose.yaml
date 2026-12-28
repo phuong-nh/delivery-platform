@@ -1,0 +1,7 @@
+services:
+  postgres:
+    container_name: loadtest-postgres
+  redpanda:
+    container_name: loadtest-redpanda
+  connect:
+    container_name: loadtest-connect

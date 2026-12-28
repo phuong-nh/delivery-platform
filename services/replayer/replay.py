@@ -343,6 +343,9 @@ def main() -> None:
         help="seconds to keep trying a pickup before giving up",
     )
     parser.add_argument("--start-hour", type=int, default=0, choices=range(24))
+    parser.add_argument(
+        "--minutes", type=float, help="only orders from the first minutes of the hour"
+    )
     parser.add_argument("--limit", type=int, help="send at most this many orders")
     parser.add_argument("--run-id", help="prefix for idempotency keys, to replay again")
     parser.add_argument(
@@ -357,7 +360,11 @@ def main() -> None:
     orders, skipped = build_orders(
         read_rows(args.file, args.date), args.date, args.file.stem
     )
-    orders = [o for o in orders if o["placed_at"].hour >= args.start_hour][: args.limit]
+    start = datetime.combine(args.date, datetime.min.time()) + timedelta(
+        hours=args.start_hour
+    )
+    end = start + timedelta(minutes=args.minutes or 24 * 60)
+    orders = [o for o in orders if start <= o["placed_at"] < end][: args.limit]
     if not orders:
         parser.error(f"no orders for {args.date} in {args.file}")
 
