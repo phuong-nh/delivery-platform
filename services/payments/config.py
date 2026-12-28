@@ -26,5 +26,10 @@ def get_kafka_consumer_config():
 
 def get_database_url():
     return os.getenv(
-        "PAYMENTS_DATABASE_URL", "postgresql://payments:payments@localhost:5433/payments"
+        "PAYMENTS_DATABASE_URL",
+        "postgresql://payments:payments@localhost:5433/payments",
     )
+
+
+def get_workers():
+    return int(os.getenv("PAYMENT_WORKERS", "32"))

@@ -53,7 +53,7 @@ def payment_process(payment_event: AuthorizePayment):
     # In a real-world scenario, this would involve calling a payment gateway API
 
     # Same order, same answer, so a retry is safe (fail rate: 5%)
-    success = payment_event.order_id.int % int(1/0.05) != 0
+    success = payment_event.order_id.int % int(1 / 0.05) != 0
     wait_time = random.uniform(0.1, 1.0)
 
     time.sleep(wait_time)
@@ -64,20 +64,12 @@ def payment_process(payment_event: AuthorizePayment):
         return {"status": "failed", "failure_reason": "Card declined"}
 
 
-def authorize_payment(conn: Connection, command: AuthorizePayment) -> None:
-    existing_payment = conn.execute(
-        "SELECT id FROM payments WHERE order_id = %s", (command.order_id,)
-    ).fetchone()
-    if existing_payment is not None:
-        print(f"Order {command.order_id} already has a payment. Skipping.")
-        return
-
-    result = payment_process(command)
-
+def save_payment(conn: Connection, command: AuthorizePayment, result: dict) -> None:
     row = conn.execute(
         """
         INSERT INTO payments (order_id, amount_cents, status, failure_reason)
         VALUES (%s, %s, %s, %s)
+        ON CONFLICT (order_id) DO NOTHING
         RETURNING id
         """,
         (
@@ -88,7 +80,8 @@ def authorize_payment(conn: Connection, command: AuthorizePayment) -> None:
         ),
     ).fetchone()
     if row is None:
-        raise RuntimeError("Failed to insert payment record")
+        print(f"Order {command.order_id} already has a payment. Skipping.")
+        return
 
     fields = {
         "order_id": command.order_id,
@@ -128,9 +121,9 @@ def refund_payment(conn: Connection, command: RefundPayment) -> None:
     )
 
 
-HANDLERS = {
-    "AuthorizePayment": (AuthorizePayment, authorize_payment),
-    "RefundPayment": (RefundPayment, refund_payment),
+COMMANDS = {
+    "AuthorizePayment": AuthorizePayment,
+    "RefundPayment": RefundPayment,
 }
 
 
@@ -138,12 +131,24 @@ def msg_process(pool, msg) -> None:
     event_id = _event_id_from_message(msg)
     event_type = _event_type_from_message(msg)
 
-    if event_type not in HANDLERS:
+    if event_type not in COMMANDS:
         print(f"Unknown event type {event_type}. Skipping.")
         return
 
-    model, handler = HANDLERS[event_type]
-    command = model.model_validate_json(msg.value())
+    command = COMMANDS[event_type].model_validate_json(msg.value())
+
+    result = None
+    if isinstance(command, AuthorizePayment):
+        with pool.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM payments WHERE order_id = %s",
+                (command.order_id,),
+            ).fetchone()
+        if row is not None:
+            print(f"Order {command.order_id} already has a payment. Skipping.")
+            return
+
+        result = payment_process(command)
 
     with pool.connection() as conn, conn.transaction():
         row = conn.execute(
@@ -160,4 +165,9 @@ def msg_process(pool, msg) -> None:
             return
 
         print(f"{event_type} for order {command.order_id}")
-        handler(conn, command)
+        if isinstance(command, AuthorizePayment):
+            if result is None:
+                raise RuntimeError("Payment processing returned no result")
+            save_payment(conn, command, result)
+        else:
+            refund_payment(conn, command)
