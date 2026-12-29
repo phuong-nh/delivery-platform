@@ -1,0 +1,115 @@
+name: Load test
+run-name: Load test ${{ inputs.speeds }}x, Orders consumers ${{ inputs.orders_copies }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        required: true
+        default: "2026-01-21"
+      start_hour:
+        required: true
+        default: "7"
+      minutes:
+        required: true
+        default: "120"
+      speeds:
+        required: true
+        default: "5"
+      orders_copies:
+        description: One test for each number
+        required: true
+        default: "1 4"
+      payments_copies:
+        required: true
+        default: "4"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: loadtest
+
+env:
+  VM_NAME: loadtest-${{ github.run_id }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      SSH_KEY_FILE: /home/runner/.ssh/loadtest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - name: Create the VM
+        env:
+          TF_VAR_name: ${{ env.VM_NAME }}
+          TF_VAR_location: belgiumcentral
+          TF_VAR_vnet_cidr: 10.0.0.0/24
+          TF_VAR_vm_size: Standard_D4as_v4
+          TF_VAR_os_disk_type: Premium_LRS
+          TF_VAR_os_disk_size_gb: "512"
+          TF_VAR_admin_username: azureuser
+          TF_VAR_ssh_public_key_file: ${{ env.SSH_KEY_FILE }}.pub
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keygen -q -t ed25519 -N '' -f "$SSH_KEY_FILE"
+          ip=$(curl -fsS --retry 3 https://api.ipify.org)
+          export TF_VAR_ssh_allowed_cidrs="[\"$ip/32\"]"
+          terraform -chdir=deploy/azure init -input=false
+          terraform -chdir=deploy/azure apply -input=false -auto-approve
+
+      - name: Run the tests
+        id: tests
+        env:
+          DATE: ${{ inputs.date }}
+          START_HOUR: ${{ inputs.start_hour }}
+          MINUTES: ${{ inputs.minutes }}
+          SPEEDS: ${{ inputs.speeds }}
+          ORDERS_COPIES: ${{ inputs.orders_copies }}
+          PAYMENTS_COPIES: ${{ inputs.payments_copies }}
+        run: |
+          rm -r results
+          export TRIPS_MONTH="${DATE%-*}"
+          read -ra speeds <<< "$SPEEDS"
+          for copies in $ORDERS_COPIES; do
+            deploy/azure/loadtest.sh --date "$DATE" --start-hour "$START_HOUR" \
+              --minutes "$MINUTES" --speeds "${speeds[@]}" \
+              --orders-copies "$copies" --payments-copies "$PAYMENTS_COPIES"
+            summaries=(results/*/summary.md)
+            printf '**Orders consumers: %s**\n\n%s\n\n' "$copies" \
+              "$(cat "${summaries[-1]}")" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.tests.outcome != 'skipped'
+        with:
+          name: results-${{ github.run_id }}
+          path: results
+
+  delete-vm:
+    needs: test
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - run: |
+          exists=$(az group exists --name "rg-$VM_NAME")
+          [ "$exists" = false ] || az group delete --yes --name "rg-$VM_NAME"

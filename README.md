@@ -63,7 +63,7 @@ services/replayer/.venv/bin/python services/replayer/replay.py \
   --file raw_data/2026/fhvhv_tripdata_2026-01.parquet --date 2026-01-21 --limit 100
 ```
 
-To load test, stop everything above and run `services/orders/.venv/bin/python loadtest/run.py`. `deploy/azure/` runs the same test on a temporary VM.
+To load test, stop everything above and run `services/orders/.venv/bin/python loadtest/run.py`. `deploy/azure/` runs the same test on a temporary VM, by hand or with the "Load test" workflow on GitHub.
 
 ## Data
 

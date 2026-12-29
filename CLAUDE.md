@@ -19,13 +19,15 @@ Backend for a food delivery platform, using NYC Uber/Lyft trips (TLC "High Volum
 
 ## Layout
 
-- `compose.yaml`: Postgres 18, Redpanda (Kafka API) and Debezium. The services run on the host.
+- `compose.yaml`: Postgres 18, Redpanda (Kafka API) and Debezium.
+- `compose.services.yaml`: the six service processes in containers, used together with `compose.yaml`. Separate because `loadtest/run.py` starts everything in `compose.yaml` and runs the services on the host.
 - `compose.aiven.yaml`, `deploy/aiven/`: the same with Postgres and Kafka on Aiven.
 - `deploy/postgres/init.sql`: one database and login role per service.
 - `deploy/debezium/`: one outbox connector per service, and `register.sh`.
 - `deploy/azure/`: Terraform for one Azure VM, and `loadtest.sh` to run the load test on it.
+- `.github/workflows/loadtest.yml`: the same from GitHub, started by hand on `main`. Creates a VM, uploads the results and deletes the VM.
 - `loadtest/`: replays the same trips at several speeds and measures them. Uses its own containers and writes to `results/`.
-- `services/<name>/`: `schema.sql`, `messages.py` (Pydantic models), `config.py` and `consume.py` (consume loop with DLQ). Each service has its own copy.
+- `services/<name>/`: `schema.sql`, `messages.py` (Pydantic models), `config.py` and `consume.py` (consume loop with DLQ). Each service has its own copy. Orders, Payments and Dispatch also have a `Dockerfile`: one image per service, and the command picks the process.
 - `results/`: one folder per run, `README.md` with the write-up, and `private/` (gitignored) for notes.
 - `docs/`: `services.md`, `saga.md`, `states.md`, `events.md`, `replayer.md` (trip-to-order mapping), `adr.md` (decisions).
 - `raw_data/2026/fhvhv_tripdata_2026-MM.parquet`: Jan to Oct 2026, 4.8 GB, gitignored.
@@ -47,9 +49,14 @@ for s in orders payments dispatch; do
   podman exec -i postgres psql -U $s -d $s < services/$s/schema.sql
 done
 podman exec -i postgres psql -U dispatch -d dispatch < services/dispatch/seed.sql
+# Consumers crash if their topics don't exist
+podman exec redpanda rpk topic create -p 6 $(cat deploy/topics.txt)
 deploy/debezium/register.sh
 
-# Services, one terminal each
+# Services in containers
+podman-compose -f compose.yaml -f compose.services.yaml up -d --build
+
+# Or on the host, one terminal each
 services/orders/.venv/bin/uvicorn main:app --app-dir services/orders --reload --port 8000
 services/orders/.venv/bin/python services/orders/consumer.py
 services/orders/.venv/bin/python services/orders/timeouts.py

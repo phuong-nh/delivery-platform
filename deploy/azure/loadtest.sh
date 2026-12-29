@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs loadtest/run.py on the VM and brings back results/. Run it again after a
-# dropped connection to pick up the same test.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -11,7 +9,6 @@ tf_output() { terraform -chdir=deploy/azure output -raw "$1"; }
 host="$(tf_output admin_username)@$(tf_output public_ip)"
 vm_id=$(tf_output vm_id)
 
-# A new VM can keep the same IP, so host keys are stored by VM ID
 vm() {
     ssh -i "$SSH_KEY_FILE" -o StrictHostKeyChecking=accept-new \
         -o HostKeyAlias="$vm_id" -o ServerAliveInterval=30 -o ConnectionAttempts=10 \
@@ -20,10 +17,10 @@ vm() {
 
 start_test() {
     echo "Waiting for the VM"
-    vm "$host" cloud-init status --wait || [ $? -eq 2 ] # 2: only warnings
+    vm "$host" cloud-init status --wait || [ $? -eq 2 ]
 
     echo "Copying the code"
-    # .git/config can hold credentials. results/ is not copied, so git skips it
+    # .git/config can hold credentials
     {
         git ls-files -z --cached --others --exclude-standard -- ':!results'
         printf '.git\0'
@@ -52,25 +49,27 @@ REMOTE
 
     local command="${PAYMENT_WORKERS:+PAYMENT_WORKERS=$PAYMENT_WORKERS }PYTHONUNBUFFERED=1"
     command+=" services/orders/.venv/bin/python loadtest/run.py $*"
-    vm "$host" "cd app && touch loadtest.log &&
-        tmux new-session -d -s loadtest '$command 2>&1 | tee loadtest.log'"
+    vm "$host" "cd app && touch loadtest.log && tmux new-session -d -s loadtest '
+        top -b -c -i -w 200 -d 15 > top.log & vmstat -t 15 > vmstat.log &
+        $command 2>&1 | tee loadtest.log; kill 0'"
 }
 
-# loadtest.log exists until the results are fetched
 if vm "$host" test -e app/loadtest.log; then
     echo "Picking up the earlier test"
 else
     start_test "$@"
 fi
 
-vm -t "$host" tmux attach -t loadtest || true
-if vm "$host" tmux has-session -t loadtest 2>/dev/null; then
-    echo "Still running. Run this again to get back to it" >&2
-    exit 1
-fi
+for _ in {1..10}; do
+    vm "$host" 'while tmux has-session -t loadtest 2>/dev/null; do
+        tail -n 5 -F --pid="$(tmux display -p -t loadtest "#{pane_pid}")" app/loadtest.log
+    done; true' && break
+    sleep 5
+done
 
 vm "$host" 'cd app && mkdir -p results && tail -n 20 loadtest.log >&2
-    for run in results/*/; do [ ! -d "$run" ] || lscpu > "$run/cpu.txt"; done
+    run=$(ls -d results/*/ | tail -n 1)
+    [ -z "$run" ] || { lscpu > "$run/cpu.txt" && mv top.log vmstat.log "$run"; }
     tar -cz results' | tar -xz
 status=0
 vm "$host" grep -q "'^Saved in'" app/loadtest.log || status=1
