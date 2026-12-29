@@ -2,19 +2,60 @@
 
 Backend for a food delivery app, something like Wolt. I don't have real food orders, so I'm using NYC Uber and Lyft trips as orders.
 
-## Current state
-
-Working: Orders, Payments, Dispatch and the order saga (Orders is the orchestrator, driven by a transition table), with timeouts for orders that get no reply. Each of the three has its own outbox relayed to Kafka by Debezium, skips duplicate events with `processed_events`, and sends bad messages to a dead-letter topic.
-
-There is also a replayer that runs one day of trips at any speed-up: it places the orders, then picks up and delivers them, with a few failed deliveries.
-
-Not built: Notifications (schema only), the api-gateway and Terraform/Kubernetes. There are no tests yet. Protobuf is the chosen schema format, but messages are still JSON.
-
-How to run it is in [CLAUDE.md](CLAUDE.md#running-it).
-
 I'm doing this to practise backend stuff, mostly what happens when there's a lot of traffic and a service goes down in the middle of an order.
 
-Planning to use Kafka, Postgres, Redis and Kubernetes. Payments and couriers are mocked.
+## Current state
+
+**Working**
+
+- Orders, Payments and Dispatch, in Python with Postgres and Kafka. Payments and couriers are mocked.
+- Order saga run by Orders, with timeouts for missing replies.
+- An outbox per service, sent to Kafka by Debezium. Duplicate events are skipped and bad messages go to a dead-letter topic.
+- Replayer that places a day of trips as orders at any speed, then picks up and delivers them.
+- Load test, on this machine or on an Azure VM created with Terraform.
+
+**Not built yet:** tests, Notifications, api-gateway, Redis, Protobuf and Kubernetes.
+
+Design docs are in [docs/](docs/).
+
+## Running it
+
+Needs Python 3.12, `podman` and `podman-compose`.
+
+```bash
+echo "POSTGRESQL_PORT=5433" > .env
+for s in orders payments dispatch replayer; do
+  python3 -m venv services/$s/.venv
+  services/$s/.venv/bin/pip install -r services/$s/requirements.txt
+done
+
+podman-compose up -d
+for s in orders payments dispatch; do
+  podman exec -i postgres psql -U $s -d $s < services/$s/schema.sql
+done
+podman exec -i postgres psql -U dispatch -d dispatch < services/dispatch/seed.sql
+deploy/debezium/register.sh
+```
+
+Start each of these in its own terminal:
+
+```bash
+services/orders/.venv/bin/uvicorn main:app --app-dir services/orders --port 8000
+services/orders/.venv/bin/python services/orders/consumer.py
+services/orders/.venv/bin/python services/orders/timeouts.py
+services/payments/.venv/bin/python services/payments/main.py
+services/dispatch/.venv/bin/python services/dispatch/main.py
+services/dispatch/.venv/bin/uvicorn api:app --app-dir services/dispatch --port 8001
+```
+
+Download a month of trips (see Data) into `raw_data/2026/` and replay some:
+
+```bash
+services/replayer/.venv/bin/python services/replayer/replay.py \
+  --file raw_data/2026/fhvhv_tripdata_2026-01.parquet --date 2026-01-21 --limit 100
+```
+
+To load test, stop everything above and run `services/orders/.venv/bin/python loadtest/run.py`. `deploy/azure/` runs the same test on a temporary VM.
 
 ## Data
 
