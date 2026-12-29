@@ -26,6 +26,7 @@ Backend for a food delivery platform, using NYC Uber/Lyft trips (TLC "High Volum
 - `deploy/azure/`: Terraform for one Azure VM, and `loadtest.sh` to run the load test on it.
 - `loadtest/`: replays the same trips at several speeds and measures them. Uses its own containers and writes to `results/`.
 - `services/<name>/`: `schema.sql`, `messages.py` (Pydantic models), `config.py` and `consume.py` (consume loop with DLQ). Each service has its own copy.
+- `results/`: one folder per run, `README.md` with the write-up, and `private/` (gitignored) for notes.
 - `docs/`: `services.md`, `saga.md`, `states.md`, `events.md`, `replayer.md` (trip-to-order mapping), `adr.md` (decisions).
 - `raw_data/2026/fhvhv_tripdata_2026-MM.parquet`: Jan to Oct 2026, 4.8 GB, gitignored.
 

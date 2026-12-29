@@ -1,0 +1,36 @@
+{
+  "commit": "1e262af-dirty",
+  "payment_workers": "default",
+  "args": {
+    "speeds": [
+      1.0
+    ],
+    "date": "2026-01-21",
+    "start_hour": 8,
+    "minutes": 5.0,
+    "orders_copies": 1,
+    "payments_copies": 1,
+    "dispatch_copies": 1
+  },
+  "results": [
+    {
+      "speed": 1.0,
+      "sent_late_by_seconds": 0.0,
+      "orders": 4074,
+      "orders_per_second": 13.6,
+      "got_courier": "94.7%",
+      "seconds_to_courier_p50": 2.6,
+      "seconds_to_courier_p95": 3.7,
+      "timed_out": 0,
+      "growing_queues": "none",
+      "cpu": "7%",
+      "min_free_memory_mb": 13992,
+      "states": {
+        "assigned": 3256,
+        "picked_up": 600,
+        "rejected: Card declined": 217,
+        "delivered": 1
+      }
+    }
+  ]
+}

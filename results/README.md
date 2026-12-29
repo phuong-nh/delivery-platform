@@ -1,0 +1,24 @@
+# Load test results
+
+I replayed trips from 2026-01-21 as orders, with everything running on one Azure VM (4 vCPU, 16 GB). Each test only ran once so far.
+
+| | [1x](2026-12-29_053325) | [10x](2026-12-29_071836) |
+| --- | --- | --- |
+| Trips | 08:00 to 08:05 | 07:00 to 09:00 |
+| Payments copies | 1 | 4 |
+| Orders | 4,074 | 90,613 |
+| Orders per second | 13.6 | 117.2 |
+| Got a courier | 94.7% | 21.3% |
+| Median time to get a courier | 2.6 s | 82.5 s |
+| Timed out | 0 | 69,891 (77%) |
+| CPU | 7% | 68% |
+
+## What happened at 10x
+
+The Orders consumer could not keep up. It handles one message at a time, about 187 per second, but around 268 were coming in. The queue got to 62,165 messages while Payments and Dispatch were fine.
+
+It only used 13% of a core, so it is probably just waiting on Postgres most of the time.
+
+- Payments replied in time but Orders read it too late, so 39,824 orders were charged after they were already rejected. 23,971 orders were still waiting for a refund at the end.
+- 1,624 orders were refunded and still delivered. This is the late pickup case in [saga.md](../docs/saga.md).
+- The replayer was almost at its limit too and ended 52 s behind, so it was more like 9x.
