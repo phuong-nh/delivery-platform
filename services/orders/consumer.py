@@ -1,5 +1,7 @@
 """The saga. Reads the replies from Payments and Dispatch and moves the order on."""
 
+import signal
+import sys
 import uuid
 
 from psycopg import Connection
@@ -165,5 +167,6 @@ def msg_process(pool, msg) -> None:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with ConnectionPool(get_database_url(), min_size=1, max_size=1) as pool:
         consume_loop(pool, TOPICS, msg_process)

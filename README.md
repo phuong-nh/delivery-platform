@@ -12,6 +12,7 @@ I'm doing this to practise backend stuff, mostly what happens when there's a lot
 - Order saga run by Orders, with timeouts for missing replies.
 - An outbox per service, sent to Kafka by Debezium. Duplicate events are skipped and bad messages go to a dead-letter topic.
 - Replayer that places a day of trips as orders at any speed, then picks up and delivers them.
+- Container images for the three services.
 - Load test, on this machine or on an Azure VM created with Terraform.
 
 **Not built yet:** tests, Notifications, api-gateway, Redis, Protobuf and Kubernetes.
@@ -34,10 +35,17 @@ for s in orders payments dispatch; do
   podman exec -i postgres psql -U $s -d $s < services/$s/schema.sql
 done
 podman exec -i postgres psql -U dispatch -d dispatch < services/dispatch/seed.sql
+podman exec redpanda rpk topic create -p 6 $(cat deploy/topics.txt)
 deploy/debezium/register.sh
 ```
 
-Start each of these in its own terminal:
+Then start the services in containers:
+
+```bash
+podman-compose -f compose.yaml -f compose.services.yaml up -d --build
+```
+
+Or without containers, each in its own terminal:
 
 ```bash
 services/orders/.venv/bin/uvicorn main:app --app-dir services/orders --port 8000

@@ -4,6 +4,8 @@ A reply can still arrive after its timeout. consumer.py refunds a late
 PaymentAuthorized, and CancelAssignment undoes a late courier.
 """
 
+import signal
+import sys
 import time
 
 from psycopg.rows import dict_row
@@ -80,6 +82,7 @@ def expire(pool, old_state: str, timeout: float) -> int:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     timeouts = get_timeouts()
     print(f"Timeouts in seconds: {timeouts}")
     with ConnectionPool(get_database_url(), min_size=1, max_size=1) as pool:

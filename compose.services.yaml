@@ -1,0 +1,52 @@
+# The services in containers. Needs compose.yaml, and the setup in README.md first:
+#   podman-compose -f compose.yaml -f compose.services.yaml up -d --build
+# Separate from compose.yaml because the load test runs the services on the host.
+services:
+  orders-api:
+    image: localhost/delivery-orders
+    build: services/orders
+    environment: &orders-env
+      ORDERS_DATABASE_URL: postgresql://orders:orders@postgres:5432/orders
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+  orders-consumer:
+    image: localhost/delivery-orders
+    build: services/orders
+    command: ["python", "consumer.py"]
+    environment: *orders-env
+    restart: unless-stopped
+
+  orders-timeouts:
+    image: localhost/delivery-orders
+    build: services/orders
+    command: ["python", "timeouts.py"]
+    environment: *orders-env
+    restart: unless-stopped
+
+  payments-consumer:
+    image: localhost/delivery-payments
+    build: services/payments
+    environment:
+      PAYMENTS_DATABASE_URL: postgresql://payments:payments@postgres:5432/payments
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    restart: unless-stopped
+
+  dispatch-consumer:
+    image: localhost/delivery-dispatch
+    build: services/dispatch
+    environment: &dispatch-env
+      DISPATCH_DATABASE_URL: postgresql://dispatch:dispatch@postgres:5432/dispatch
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    restart: unless-stopped
+
+  dispatch-api:
+    image: localhost/delivery-dispatch
+    build: services/dispatch
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment: *dispatch-env
+    ports:
+      - "127.0.0.1:8001:8001"
+    restart: unless-stopped
