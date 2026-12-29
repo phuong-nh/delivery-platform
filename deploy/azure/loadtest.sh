@@ -23,13 +23,14 @@ start_test() {
     vm "$host" cloud-init status --wait || [ $? -eq 2 ] # 2: only warnings
 
     echo "Copying the code"
-    # .git/config can hold credentials
+    # .git/config can hold credentials. results/ is not copied, so git skips it
     {
         git ls-files -z --cached --others --exclude-standard -- ':!results'
         printf '.git\0'
     } | tar -cz --null --exclude=.git/config --exclude=.git/hooks \
         --ignore-failed-read -T - |
-        vm "$host" 'mkdir -p app && tar -xz -C app'
+        vm "$host" 'mkdir -p app && tar -xz -C app && cd app &&
+            git ls-files -z results | git update-index -z --skip-worktree --stdin'
 
     echo "Installing packages and downloading trips"
     vm "$host" bash -s "$TRIPS_MONTH" <<'REMOTE'
