@@ -1,0 +1,16 @@
+#cloud-config
+package_update: true
+packages:
+  - podman
+  - python3-venv
+
+write_files:
+  - path: /etc/containers/registries.conf.d/docker.conf
+    content: |
+      unqualified-search-registries = ["docker.io"]
+
+runcmd:
+  - python3 -m venv /opt/podman-compose
+  - /opt/podman-compose/bin/pip install podman-compose==1.5.0
+  - ln -s /opt/podman-compose/bin/podman-compose /usr/local/bin/podman-compose
+  - loginctl enable-linger ${admin_username}

@@ -2,6 +2,13 @@ raw_data/
 .env
 .env.aiven
 *.pem
+
+# Terraform. State files can contain secrets
+.terraform/
+*.tfstate*
+*.tfvars
+*.tfplan
+
 docs/private/
 
 # Byte-compiled / optimized / DLL files
