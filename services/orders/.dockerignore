@@ -2,3 +2,5 @@
 __pycache__
 Dockerfile
 .dockerignore
+.pytest_cache
+tests
