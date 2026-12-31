@@ -15,7 +15,8 @@ Backend for a food delivery platform, using NYC Uber/Lyft trips (TLC "High Volum
 | Dispatch (`services/dispatch`) | `main.py` assigns couriers, `api.py` takes pickups, deliveries and failures |
 | Replayer (`services/replayer`) | Places orders, then picks up and delivers them |
 | Notifications (Go) | `schema.sql` only |
-| api-gateway (Go), Redis/Valkey, Protobuf, Kubernetes, tests, linter, CI | Not started |
+| Tests | `services/<name>/tests` for Orders, Payments and Dispatch, and `tests/full_check.py` for all of them together |
+| api-gateway (Go), Redis/Valkey, Protobuf, Kubernetes | Not started |
 
 ## Layout
 
@@ -26,6 +27,8 @@ Backend for a food delivery platform, using NYC Uber/Lyft trips (TLC "High Volum
 - `deploy/debezium/`: one outbox connector per service, and `register.sh`.
 - `deploy/azure/`: Terraform for one Azure VM, and `loadtest.sh` to run the load test on it.
 - `.github/workflows/loadtest.yml`: the same from GitHub, started by hand on `main`. Creates a VM, uploads the results and deletes the VM.
+- `.github/workflows/ci.yml`: `ruff`, Terraform checks, the tests and the full check. On `main` it also pushes the images to `ghcr.io/phuong-nh/delivery-<service>:<commit>`.
+- `ruff.toml`, `requirements-dev.txt`: linter settings, and the tools for linting and testing.
 - `loadtest/`: replays the same trips at several speeds and measures them. Uses its own containers and writes to `results/`.
 - `services/<name>/`: `schema.sql`, `messages.py` (Pydantic models), `config.py` and `consume.py` (consume loop with DLQ). Each service has its own copy. Orders, Payments and Dispatch also have a `Dockerfile`: one image per service, and the command picks the process.
 - `results/`: one folder per run, `README.md` with the write-up, and `private/` (gitignored) for notes.
@@ -99,6 +102,20 @@ services/replayer/.venv/bin/python services/replayer/replay.py \
 podman exec postgres psql -U dispatch -d dispatch -c "INSERT INTO couriers (fleet) SELECT fleet FROM unnest(ARRAY['A','B']) AS fleet, generate_series(1, 5000)"
 ```
 
+Lint and test. The tests need Postgres, and roll back everything they do. Run them inside the service's folder, since the services have files with the same names:
+
+```bash
+services/orders/.venv/bin/pip install -r requirements-dev.txt
+services/orders/.venv/bin/ruff check && services/orders/.venv/bin/ruff format --check
+(cd services/orders && .venv/bin/python -m pytest)
+```
+
+The full check needs everything running, and leaves 10 orders in the local databases:
+
+```bash
+services/orders/.venv/bin/python tests/full_check.py
+```
+
 Load test, about an hour for 1x, 2x and 5x. Stop the normal stack first, since it uses the same ports:
 
 ```bash
@@ -144,7 +161,7 @@ Orders sends commands to Payments and Dispatch on `*.commands.v1`, and they repl
 - IDs are UUIDv7 from Postgres (`uuidv7()`, needs Postgres 18).
 - States are snake_case in SQL and PascalCase in the docs. Event types are always PascalCase.
 - SQL is written by hand with psycopg 3 and a sync connection pool. No ORM.
-- `requirements.txt` is a full `pip freeze` of the service's venv.
+- `requirements.txt` is a full `pip freeze` of the service's venv, without what `requirements-dev.txt` adds.
 
 ## Where the code differs from the docs
 

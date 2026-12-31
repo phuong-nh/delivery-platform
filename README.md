@@ -14,8 +14,9 @@ I'm doing this to practise backend stuff, mostly what happens when there's a lot
 - Replayer that places a day of trips as orders at any speed, then picks up and delivers them.
 - Container images for the three services.
 - Load test, on this machine or on an Azure VM created with Terraform.
+- CI with a linter, tests for each service, and a check that sends 10 orders through all of them.
 
-**Not built yet:** tests, Notifications, api-gateway, Redis, Protobuf and Kubernetes.
+**Not built yet:** Notifications, api-gateway, Redis, Protobuf and Kubernetes.
 
 Design docs are in [docs/](docs/).
 
@@ -64,6 +65,15 @@ services/replayer/.venv/bin/python services/replayer/replay.py \
 ```
 
 To load test, stop everything above and run `services/orders/.venv/bin/python loadtest/run.py`. `deploy/azure/` runs the same test on a temporary VM, by hand or with the "Load test" workflow on GitHub.
+
+To run the tests of a service, keep Postgres running:
+
+```bash
+services/orders/.venv/bin/pip install -r requirements-dev.txt
+cd services/orders && .venv/bin/python -m pytest
+```
+
+`tests/full_check.py` sends 10 orders through the running services and checks that they all finish.
 
 ## Data
 

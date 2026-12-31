@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check
+      - run: ruff format --check
+
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform -chdir=deploy/azure fmt -check
+      - run: terraform -chdir=deploy/azure init -backend=false
+      - run: terraform -chdir=deploy/azure validate
+
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        service: [orders, payments, dispatch]
+    services:
+      postgres:
+        image: postgres:18.7-alpine3.25
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -h localhost" --health-interval 5s
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r services/${{ matrix.service }}/requirements.txt -r requirements-dev.txt
+      - run: psql postgresql://postgres:postgres@localhost:5433 -f deploy/postgres/init.sql
+      - run: python -m pytest
+        working-directory: services/${{ matrix.service }}
+
+  full-check:
+    needs: [lint, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      COMPOSE_FILE: compose.yaml:compose.services.yaml
+      POSTGRESQL_PORT: "5433"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r services/orders/requirements.txt -r requirements-dev.txt
+
+      - name: Start everything
+        run: |
+          docker compose up -d postgres redpanda connect
+          until docker exec postgres pg_isready -h localhost; do sleep 1; done
+          for service in orders payments dispatch; do
+            docker exec -i postgres psql -U $service -d $service < services/$service/schema.sql
+          done
+          docker exec -i postgres psql -U dispatch -d dispatch < services/dispatch/seed.sql
+          until docker exec redpanda rpk topic list; do sleep 1; done
+          xargs docker exec redpanda rpk topic create -p 6 < deploy/topics.txt
+          until [ "$(deploy/debezium/register.sh | grep -c RUNNING)" = 3 ]; do sleep 1; done
+          docker compose up -d --build
+          until curl -sfo /dev/null localhost:8000/docs; do sleep 1; done
+          until curl -sfo /dev/null localhost:8001/docs; do sleep 1; done
+
+      - run: python tests/full_check.py
+
+      - if: failure()
+        run: docker compose logs --tail 50
+
+      - name: Publish the images
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          for service in orders payments dispatch; do
+            image=ghcr.io/${{ github.repository_owner }}/delivery-$service:${{ github.sha }}
+            docker tag localhost/delivery-$service "$image"
+            docker push "$image"
+          done
