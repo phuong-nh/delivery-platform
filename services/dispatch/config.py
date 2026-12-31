@@ -26,5 +26,6 @@ def get_kafka_consumer_config():
 
 def get_database_url():
     return os.getenv(
-        "DISPATCH_DATABASE_URL", "postgresql://dispatch:dispatch@localhost:5433/dispatch"
+        "DISPATCH_DATABASE_URL",
+        "postgresql://dispatch:dispatch@localhost:5433/dispatch",
     )

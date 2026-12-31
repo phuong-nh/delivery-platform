@@ -46,10 +46,10 @@ def count_processed(kafka, service):
 
 
 def take_sample(kafka, databases):
-    placed, waiting = databases["orders"].execute("""
+    [(placed, waiting)] = databases["orders"].execute("""
         SELECT count(*), count(*) FILTER (WHERE state IN ('requested', 'paid'))
         FROM orders
-        """).fetchone()
+        """)
     sample = {"orders_placed": placed, "orders_waiting": waiting}
 
     outbox = {

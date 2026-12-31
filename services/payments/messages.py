@@ -1,6 +1,6 @@
+import uuid
 from datetime import UTC, datetime
 from typing import ClassVar, Literal
-import uuid
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PositiveInt
 

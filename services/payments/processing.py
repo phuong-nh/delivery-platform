@@ -1,8 +1,9 @@
+import random
+import time
 import uuid
+
 from psycopg import Connection
 from psycopg.types.json import Jsonb
-import time
-import random
 
 from messages import (
     AuthorizePayment,
