@@ -122,6 +122,8 @@ Load test, about an hour for 1x, 2x and 5x. Stop the normal stack first, since i
 services/orders/.venv/bin/python loadtest/run.py
 ```
 
+`--stop payments` kills the Payments consumers for 30 s halfway through. `unfinished` and `wrong_payments` in the results should then be 0.
+
 The same on an Azure VM, which costs money until destroyed. `TRIPS_MONTH` must match `--date`:
 
 ```bash

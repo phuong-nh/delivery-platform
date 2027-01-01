@@ -18,6 +18,16 @@ WRITES = {
     "dispatch": ["dispatch.events.v1"],
 }
 
+PAYMENTS = {
+    "rejected": {None, "failed"},
+    "paid": {"authorized"},
+    "assigned": {"authorized"},
+    "picked_up": {"authorized"},
+    "delivered": {"authorized"},
+    "refunding": {"authorized", "refunded"},
+    "refunded": {"refunded"},
+}
+
 
 def connect(service):
     return psycopg.connect(
@@ -87,7 +97,30 @@ def find_growing(samples, orders_per_second):
     return growing
 
 
-def summarize(samples, orders_db):
+def count_wrong_payments(databases):
+    orders = databases["orders"].execute(
+        "SELECT id, state FROM orders WHERE state != 'requested'"
+    )
+    payments = dict(
+        databases["payments"].execute("SELECT order_id, status FROM payments")
+    )
+    return sum(payments.get(order) not in PAYMENTS[state] for order, state in orders)
+
+
+def find_recovery(samples):
+    stopped = [i for i, sample in enumerate(samples) if sample["stopped"]]
+    if not stopped:
+        return "not stopped"
+    first, last = stopped[0], stopped[-1]
+    waiting_before = max(s["orders_waiting"] for s in samples[:first][-12:])
+    for sample in samples[last + 1 :]:
+        if sample["orders_waiting"] <= waiting_before:
+            return round(sample["seconds"] - samples[first]["seconds"])
+    return "never"
+
+
+def summarize(samples, databases):
+    orders_db = databases["orders"]
     orders, seconds = orders_db.execute("""
         SELECT count(*), extract(epoch FROM max(created_at) - min(created_at))::float
         FROM orders
@@ -96,6 +129,9 @@ def summarize(samples, orders_db):
         SELECT concat_ws(': ', state, state_reason), count(*)
         FROM orders GROUP BY 1 ORDER BY 2 DESC
         """).fetchall()
+    [(unfinished,)] = orders_db.execute("""
+        SELECT count(*) FROM orders WHERE state IN ('requested', 'paid', 'refunding')
+        """)
     got_courier, p50, p95 = orders_db.execute("""
         SELECT count(*),
             percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds),
@@ -119,6 +155,9 @@ def summarize(samples, orders_db):
         "seconds_to_courier_p50": round(p50, 1),
         "seconds_to_courier_p95": round(p95, 1),
         "timed_out": sum(count for state, count in states if "timed out" in state),
+        "unfinished": unfinished,
+        "wrong_payments": count_wrong_payments(databases),
+        "recovery_seconds": find_recovery(samples),
         "growing_queues": find_growing(sending, orders / seconds) or "none",
         "cpu": f"{cpu:.0%}",
         "min_free_memory_mb": min(sample["free_memory_mb"] for sample in samples),

@@ -22,6 +22,8 @@ SERVICES = ["orders", "payments", "dispatch"]
 COURIERS = {"A": 20000, "B": 8000}
 SAMPLE_SECONDS = 5
 MAX_WAIT_SECONDS = 120
+STOP_SECONDS = 30
+REFUND_SECONDS = 10
 
 # Aiven settings from env.sh would send the test there
 ENV = {
@@ -56,13 +58,27 @@ def wait_for(name, check):
 
 
 def start(processes, folder, name, service, command):
-    with open(folder / f"{name}.log", "w") as log:
+    with open(folder / f"{name}.log", "a") as log:
         processes[name] = subprocess.Popen(
             [f"services/{service}/.venv/bin/python", *command.split()],
             env=ENV,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+
+
+def start_consumers(processes, folder, service, count):
+    script = "consumer.py" if service == "orders" else "main.py"
+    for i in range(count):
+        name = f"{service}-consumer-{i + 1}"
+        start(processes, folder, name, service, f"services/{service}/{script}")
+
+
+def kill(processes, prefix=""):
+    for name in [name for name in processes if name.startswith(prefix)]:
+        process = processes.pop(name)
+        process.kill()
+        process.wait()
 
 
 def check_alive(processes):
@@ -105,10 +121,7 @@ def start_services(processes, folder, copies, kafka):
     )
     start(processes, folder, "timeouts", "orders", "services/orders/timeouts.py")
     for service in SERVICES:
-        script = "consumer.py" if service == "orders" else "main.py"
-        for i in range(copies[service]):
-            name = f"{service}-consumer-{i + 1}"
-            start(processes, folder, name, service, f"services/{service}/{script}")
+        start_consumers(processes, folder, service, copies[service])
 
     def consumers_ready():
         groups = kafka.describe_consumer_groups([f"{s}-service" for s in SERVICES])
@@ -121,7 +134,7 @@ def start_services(processes, folder, copies, kafka):
     wait_for("Consumers", consumers_ready)
 
 
-def replay(args, speed, trips, processes, folder, kafka):
+def replay(args, speed, trips, processes, folder, copies, kafka):
     start(
         processes,
         folder,
@@ -135,20 +148,30 @@ def replay(args, speed, trips, processes, folder, kafka):
 
     databases = {service: connect(service) for service in SERVICES}
     samples, sending = [], True
+    stop_at, stopped = args.minutes * 60 / speed / 2, False
     started = sent_at = time.monotonic()
     while sending or (
         samples[-1]["orders_waiting"] and time.monotonic() - sent_at < MAX_WAIT_SECONDS
     ):
         time.sleep(SAMPLE_SECONDS)
         check_alive(processes)
+        seconds = time.monotonic() - started
+        if args.stop and stopped != (stop_at <= seconds < stop_at + STOP_SECONDS):
+            stopped = not stopped
+            print(f"  {'stopping' if stopped else 'starting'} {args.stop}")
+            if stopped:
+                kill(processes, f"{args.stop}-consumer")
+            else:
+                start_consumers(processes, folder, args.stop, copies[args.stop])
+
         if sending:
             progress = re.findall(r"(\d+)/(\d+) sent \((.+)s behind", log.read_text())
             sent, total, late = progress[-1] if progress else (0, 1, 0)
             sending = sent != total and processes["replayer"].poll() is None
             sent_at = time.monotonic()
 
-        sample = {"seconds": round(time.monotonic() - started, 1), "sending": sending}
-        samples.append(sample | take_sample(kafka, databases))
+        sample = {"seconds": round(seconds, 1), "sending": sending}
+        samples.append(sample | take_sample(kafka, databases) | {"stopped": stopped})
         if len(samples) % 6 == 0:
             print(
                 "  " + ", ".join(f"{k} {v}" for k, v in list(samples[-1].items())[:7])
@@ -158,7 +181,9 @@ def replay(args, speed, trips, processes, folder, kafka):
         writer = csv.DictWriter(file, samples[0])
         writer.writeheader()
         writer.writerows(samples)
-    summary = summarize(samples, databases["orders"])
+    kill(processes, "replayer")
+    time.sleep(REFUND_SECONDS)
+    summary = summarize(samples, databases)
     return {"speed": speed, "sent_late_by_seconds": float(late)} | summary
 
 
@@ -172,11 +197,9 @@ def run_test(args, speed, trips, folder):
         kafka = AdminClient({"bootstrap.servers": "localhost:19092", "log_level": 0})
         start_services(processes, folder, copies, kafka)
         print(f"{speed:g}x: sending for {args.minutes * 60 / speed:.0f}s")
-        return replay(args, speed, trips, processes, folder, kafka)
+        return replay(args, speed, trips, processes, folder, copies, kafka)
     finally:
-        for process in processes.values():
-            process.kill()
-            process.wait()
+        kill(processes)
         sh(f"{COMPOSE} down -v -t 5")
 
 
@@ -195,6 +218,7 @@ def main():
     parser.add_argument("--minutes", type=float, default=30)
     for service in SERVICES:
         parser.add_argument(f"--{service}-copies", type=int, default=1)
+    parser.add_argument("--stop", choices=SERVICES)
     args = parser.parse_args()
 
     os.chdir(Path(__file__).parents[1])

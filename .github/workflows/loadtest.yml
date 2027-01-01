@@ -23,6 +23,10 @@ on:
       payments_copies:
         required: true
         default: "4"
+      stop:
+        description: Kill its consumers for 30 s halfway through
+        type: choice
+        options: [nothing, orders, payments, dispatch]
 
 permissions:
   contents: read
@@ -80,14 +84,17 @@ jobs:
           SPEEDS: ${{ inputs.speeds }}
           ORDERS_COPIES: ${{ inputs.orders_copies }}
           PAYMENTS_COPIES: ${{ inputs.payments_copies }}
+          STOP: ${{ inputs.stop }}
         run: |
           rm -r results
           export TRIPS_MONTH="${DATE%-*}"
           read -ra speeds <<< "$SPEEDS"
+          stop=()
+          if [ "$STOP" != nothing ]; then stop=(--stop "$STOP"); fi
           for copies in $ORDERS_COPIES; do
             deploy/azure/loadtest.sh --date "$DATE" --start-hour "$START_HOUR" \
               --minutes "$MINUTES" --speeds "${speeds[@]}" \
-              --orders-copies "$copies" --payments-copies "$PAYMENTS_COPIES"
+              --orders-copies "$copies" --payments-copies "$PAYMENTS_COPIES" "${stop[@]}"
             summaries=(results/*/summary.md)
             printf '**Orders consumers: %s**\n\n%s\n\n' "$copies" \
               "$(cat "${summaries[-1]}")" >> "$GITHUB_STEP_SUMMARY"
