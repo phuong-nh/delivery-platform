@@ -13,7 +13,7 @@ I'm doing this to practise backend stuff, mostly what happens when there's a lot
 - An outbox per service, sent to Kafka by Debezium. Duplicate events are skipped and bad messages go to a dead-letter topic.
 - Replayer that places a day of trips as orders at any speed, then picks up and delivers them.
 - Container images for the three services.
-- Load test, on this machine or on an Azure VM created with Terraform.
+- Load test, on this machine or on an Azure VM created with Terraform. Results are in [results/](results/README.md).
 - CI with a linter, tests for each service, and a check that sends 10 orders through all of them.
 
 **Not built yet:** Notifications, api-gateway, Redis, Protobuf and Kubernetes.

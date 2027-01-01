@@ -1,0 +1,41 @@
+{
+  "commit": "193c71a",
+  "payment_workers": "default",
+  "args": {
+    "speeds": [
+      5.0
+    ],
+    "date": "2026-01-21",
+    "start_hour": 7,
+    "minutes": 120.0,
+    "orders_copies": 1,
+    "payments_copies": 4,
+    "dispatch_copies": 1
+  },
+  "results": [
+    {
+      "speed": 5.0,
+      "sent_late_by_seconds": 0.1,
+      "orders": 90613,
+      "orders_per_second": 62.9,
+      "got_courier": "91.7%",
+      "seconds_to_courier_p50": 47.6,
+      "seconds_to_courier_p95": 191.9,
+      "timed_out": 0,
+      "growing_queues": {
+        "lag_orders": 27.4
+      },
+      "cpu": "55%",
+      "min_free_memory_mb": 13245,
+      "states": {
+        "delivered": 66566,
+        "picked_up": 14875,
+        "rejected: Card declined": 4567,
+        "paid": 2961,
+        "assigned": 976,
+        "refunded: Injected failure": 606,
+        "refunding: Injected failure": 62
+      }
+    }
+  ]
+}
