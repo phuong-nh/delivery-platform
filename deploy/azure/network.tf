@@ -1,6 +1,6 @@
 resource "azurerm_virtual_network" "main" {
   name                = "vnet-${var.name}"
-  location            = azurerm_resource_group.main.location
+  location            = var.location
   resource_group_name = azurerm_resource_group.main.name
   address_space       = [var.vnet_cidr]
 }
@@ -14,7 +14,7 @@ resource "azurerm_subnet" "main" {
 
 resource "azurerm_network_security_group" "main" {
   name                = "nsg-${var.name}"
-  location            = azurerm_resource_group.main.location
+  location            = var.location
   resource_group_name = azurerm_resource_group.main.name
 
   security_rule {
@@ -37,14 +37,14 @@ resource "azurerm_subnet_network_security_group_association" "main" {
 
 resource "azurerm_public_ip" "main" {
   name                = "pip-${var.name}"
-  location            = azurerm_resource_group.main.location
+  location            = var.location
   resource_group_name = azurerm_resource_group.main.name
   allocation_method   = "Static"
 }
 
 resource "azurerm_network_interface" "main" {
   name                = "nic-${var.name}"
-  location            = azurerm_resource_group.main.location
+  location            = var.location
   resource_group_name = azurerm_resource_group.main.name
 
   ip_configuration {

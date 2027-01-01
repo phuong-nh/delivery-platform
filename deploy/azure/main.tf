@@ -1,11 +1,11 @@
 resource "azurerm_resource_group" "main" {
   name     = "rg-${var.name}"
-  location = var.location
+  location = var.resource_group_location
 }
 
 resource "azurerm_linux_virtual_machine" "main" {
   name                  = "vm-${var.name}"
-  location              = azurerm_resource_group.main.location
+  location              = var.location
   resource_group_name   = azurerm_resource_group.main.name
   size                  = var.vm_size
   admin_username        = var.admin_username
